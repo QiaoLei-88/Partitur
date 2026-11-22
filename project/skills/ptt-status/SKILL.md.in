@@ -1,0 +1,17 @@
+---
+name: ptt-status
+description: "Report what waits on whom across the project, with the step, inbox visibility, and carry line for each item. Reads only. No arguments."
+disable-model-invocation: true
+---
+
+# Project status
+
+The command, or an AtE naming these records, approves the records this skill
+writes (it writes none); other work needs AtE (rules file).
+
+Run `<records>/bin/ptt status`. Report as the rules file says: an overview
+line per item, then one topic at a time, starting with what waits on the
+user. Use the actors and steps as printed. For an unseen item whose
+session you cannot nudge, give the printed carry line verbatim. A seen
+review can still await the author's stance. Ask for a decision for any
+record the session can write itself; the user chooses whether to authorize it.

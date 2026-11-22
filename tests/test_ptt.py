@@ -1001,6 +1001,185 @@ else:
         r = self.ptt("record", "-m", "old note read", str(old), session="D")
         self.assertIn("D handoff/notes/old.md", r.stderr)
 
+    def status_row(self, item, step, actor, seen):
+        data = json.loads(self.ptt("status", "--json").stdout)
+        self.assertEqual(data["format"], 1)
+        row, = (r for r in data["rows"] if r["item"] == item)
+        self.assertEqual((row["step"], row["actor"], row["seen"]), (step, actor, seen))
+        text = self.ptt("status").stdout
+        heading = "Waiting on " + ("the user" if actor == "user" else actor)
+        visibility = {True: "seen", False: "unseen", None: "no inbox mark for this step"}[seen]
+        section = text.split(heading + "\n", 1)[1].split("\nWaiting on ")[0]
+        self.assertIn(f"  {item}: {step} ({visibility})", section)
+        if row["carry"]:
+            self.assertIn(row["carry"], text)
+        else:
+            self.assertIsNot(seen, False)
+        return row
+
+    def test_status_tracks_the_review_and_each_actors_inbox(self):
+        designer = self.designer()
+        task = self.task("probe", designer)
+        sid = "00000000-0000-7000-8000-000000000001"
+        worker = self.ptt("take", task, session=sid).stdout.strip()
+        integ = self.ptt("take", "integrator", session="I").stdout.strip()
+        request = self.rec / "pr/open/000045-probe"
+        request.mkdir(parents=True)
+        item = "PR 45 (T1)"
+        def message(name, fields, writer):
+            path = request / name
+            path.write_text(f"---\nkind: {name[5:-3]}\n{fields}\n---\n")
+            self.ptt("record", "-m", name, str(path), session=writer)
+        message("0001-request.md", f"author: requester\nsession: {worker}\ntask: {task}", sid)
+        row = self.status_row(item, "waiting for review", integ, False)
+        self.assertEqual(row["carry_command"], {"tool": "unknown", "text": None})
+        self.assertIn("(unknown tool)", row["carry"])
+        message("0002-review.md", f"author: reviewer\nsession: {integ}", "I")
+        step = "waits on the author's stance, then on the user"
+        row = self.status_row(item, step, worker, False)
+        name = self.ptt("whoami", worker).stdout.split("session name: ")[1].splitlines()[0]
+        self.assertEqual(row["carry"], f"in session {name} (Codex) type $ptt-inbox")
+        self.assertEqual(row["carry_command"], {"tool": "codex", "text": "$ptt-inbox"})
+        self.assertNotIn(item, self.ptt("whoami", worker).stdout)
+        self.assertNotIn(integ, self.ptt("whoami", worker).stdout)
+        self.assertIn("use `ptt status`", self.ptt("whoami", "all").stdout)
+        self.assertIn(item, self.ptt("inbox", session=sid).stdout)
+        seen = self.status_row(item, step, worker, True)
+        self.assertIsNone(seen["carry"])
+        self.assertIsNone(seen["carry_command"])
+        message("0003-decision.md", f"author: user\nrecorded_by: {integ}\ndecision: changes-requested", "I")
+        step = "changes decided (the author)"
+        self.status_row(item, step, worker, False)
+        request_state, = json.loads(self.ptt("status", "--json").stdout)["requests"]
+        self.assertEqual(request_state["step"], step)
+        message("0004-reply.md", f"author: requester\nsession: {worker}", sid)
+        self.status_row(item, "waiting for review", integ, False)
+        for n, decision in enumerate(("merge", "reject", "withdraw"), 5):
+            message(f"{n:04d}-decision.md", f"author: user\nrecorded_by: {integ}\ndecision: {decision}", "I")
+            self.status_row(item, f"decided {decision}, not applied", integ, True)
+
+    def test_status_launch_arguments_work_with_a_configured_executable(self):
+        (self.rec / "project-code").write_text("prtr\n")
+        d = self.designer()
+        parent = self.task("parent", d, kind="design")
+        sid = "00000000-0000-4000-8000-000000000001"
+        sub = self.ptt("take", parent, session=sid).stdout.strip()
+        child = self.task("child", sub)
+        self.ptt("amend", parent, "--as", d, "--text", "more")
+        state = json.loads(self.ptt("status", "--json").stdout)
+        self.assertEqual(state["format"], 1)
+        self.assertEqual({h["name"]: h["tool"] for h in state["holders"]},
+                         {d: "unknown", sub: "claude"})
+        row, = (r for r in state["rows"] if r["actor"] == sub)
+        self.assertEqual(row["carry_command"], {"tool": "claude", "text": "/ptt-inbox"})
+        self.assertIn("(Claude Code) type /ptt-inbox", row["carry"])
+        wrapper = self.codex.with_name("configured agent")
+        shutil.copy(self.codex, wrapper)
+        offers = {offer["take"]: offer for offer in state["takeable"]}
+        self.assertEqual(set(offers), {"1.1", "integrator"})
+        for what, name in (("1.1", "prtr-trck-t1.1"), ("integrator", "prtr-intg-1")):
+            offer = offers[what]
+            commands = {entry["tool"]: entry["args"] for entry in offer["launch"]}
+            self.assertEqual(commands, {"claude": ["-n", name, f"/ptt-take {what}"],
+                                        "codex": [f"$ptt-take {what}"]})
+            for args in commands.values():
+                run(str(wrapper), *args, cwd=self.root)
+                self.assertEqual(self.queue_calls()[-1], args)
+            self.assertEqual(offer["start"], {"Claude Code": f'claude -n {name} "/ptt-take {what}"',
+                                              "Codex": f"codex '$ptt-take {what}'"})
+        for tool in ("codex", "claude"):
+            self.ptt("amend", child, "--as", sub, "--text", "tool restriction", "--tool", tool)
+            state = json.loads(self.ptt("status", "--json").stdout)
+            offer, = (o for o in state["takeable"] if o["take"] == "1.1")
+            self.assertEqual([entry["tool"] for entry in offer["launch"]], [tool])
+
+    def test_status_supervision_notes_and_take_offers(self):
+        d = self.ptt("take", "designer", session="D").stdout.strip()
+        n = self.task("one", d)
+        self.task("dependent", d, depends=n)
+        self.status_row("T1", "ready to take (one)", "user", None)
+        data = json.loads(self.ptt("status", "--json").stdout)
+        self.assertEqual(data["tasks"][2]["blocked_by"], [n])
+        offer, role = data["takeable"]
+        self.assertEqual(offer["start"]["Codex"], "codex '$ptt-take 1'")
+        self.assertIn("/ptt-take 1", offer["start"]["Claude Code"])
+        self.assertEqual(role["take"], "integrator")
+        old = dict(os.environ, GIT_COMMITTER_DATE="2020-01-01T00:00:00", GIT_AUTHOR_DATE="2020-01-01T00:00:00")
+        w = self.ptt("take", n, session="W", env=old).stdout.strip()
+        status = json.loads(self.ptt("status", "--json").stdout)
+        stale, = (r for r in status["rows"] if r["item"] == "T1 holder inactive")
+        self.status_row(stale["item"], stale["step"], d, None)
+        self.assertIn(f"no record from {w}", stale["step"])
+        self.ptt("amend", n, "--as", d, "--text", "more", session="D")
+        self.status_row("T1 amendment 3", "awaiting adoption", w, False)
+        self.ptt("adopt", n, "3", "--as", w, session="W")
+        note = self.rec / "handoff/notes/one.md"
+        note.parent.mkdir(parents=True)
+        note.write_text(f"---\nto: {n}\n---\n\nFinding\n")
+        self.ptt("record", "-m", "note", str(note), session="D")
+        self.status_row("note one.md", "read the note", w, False)
+        self.ptt("done", n, "--as", w, session="W")
+        self.status_row("T1 done report", f"{w} reports done", d, False)
+        inbox = self.ptt("inbox", session="W").stdout
+        self.assertIn(f"your done report waits on {d}", inbox)
+        self.assertNotIn("waits on you: T1 done report", inbox)
+        self.ptt("reopen", n, "--as", d, "--reason", "missing criterion", session="D")
+        self.ptt("leave", w, session="W")
+        self.status_row("T1 leave request", f"{w} asks to leave", d, False)
+        self.ptt("approve-leave", n, "--as", d, session="D")
+        self.ptt("leave", d, session="D")
+        ended = json.loads(self.ptt("status", "--json").stdout)["ended"]
+        self.assertEqual({(e["holder"], e["end"]) for e in ended}, {(d, "left"), (w, "left")})
+        self.assertTrue(all(e["session_name"] for e in ended))
+
+    def test_only_the_direct_supervisor_has_the_subtask_action_in_its_inbox(self):
+        root = self.designer()
+        parent = self.task("parent", root, kind="design")
+        sub = self.ptt("take", parent, session="S").stdout.strip()
+        child = self.task("child", sub)
+        old = dict(os.environ, GIT_COMMITTER_DATE="2020-01-01T00:00:00",
+                   GIT_AUTHOR_DATE="2020-01-01T00:00:00")
+        worker = self.ptt("take", child, session="W", env=old).stdout.strip()
+
+        def check_inboxes(action):
+            self.assertIn(action, self.ptt("inbox", sub).stdout)
+            self.assertNotIn(action, self.ptt("inbox", root).stdout)
+
+        check_inboxes(f"waits on you: T1.1 holder inactive: no record from {worker}")
+        self.ptt("done", child, "--as", worker, session="W")
+        check_inboxes(f"waits on you: T1.1 done report: {worker} reports done")
+        self.ptt("reopen", child, "--as", sub, "--reason", "missing criterion", session="S")
+        self.ptt("leave", worker, session="W")
+        check_inboxes(f"waits on you: T1.1 leave request: {worker} asks to leave")
+
+    def test_status_user_supervision_and_recent_ends(self):
+        from datetime import date, timedelta
+        designer = self.designer()
+        role = self.ptt("take", "integrator").stdout.strip()
+        root = self.rec / "tasks/open/T0000-design"
+        candidates = ((root, designer, "T0"), (self.rec / "roles/integrator", role, "integrator"))
+        for directory, name, label in candidates:
+            for n, kind, item in ((2, "leave-request", "leave request"), (3, "done", "done report")):
+                path = directory / f"{n:04d}-{kind}.md"
+                path.write_text(f"---\nby: {name}\nevent: {kind}\ndate: {date.today()}\n---\n")
+                self.ptt("record", "-m", kind, str(path))
+                step = f"{name} " + ("asks to leave" if n == 2 else "reports done")
+                self.status_row(f"{label} {item}", step if label == "T0" else
+                                "awaiting supervisor decision", "user", None)
+        n = self.task("ended", designer)
+        worker = self.ptt("take", n, session="W").stdout.strip()
+        self.ptt("free", n, "--as", designer, "--reason", "gone", "--force")
+        self.ptt("cancel", n, "--as", designer, "--reason", "superseded")
+        data = json.loads(self.ptt("status", "--json").stdout)
+        ends = [e for e in data["ended"] if e["holder"] == worker]
+        self.assertEqual([e["end"] for e in ends], ["freed", "cancelled"])
+        self.assertEqual(ends[0]["session_name"], ends[1]["session_name"])
+        path, = (self.rec / "tasks/cancelled").glob("*/*-cancel.md")
+        path.write_text(path.read_text().replace(str(date.today()), str(date.today() - timedelta(days=7))))
+        self.ptt("record", "-m", "date fixture", str(path))
+        self.assertEqual([e["end"] for e in json.loads(self.ptt("status", "--json").stdout)["ended"]],
+                         ["freed"])
+
     def test_inbox_shows_what_is_new_once(self):
         d = self.ptt("take", "designer", session="D").stdout.strip()
         n = self.task("probe", d)

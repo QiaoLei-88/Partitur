@@ -74,7 +74,8 @@ flowchart LR
 | 开始或接手设计工作 | 任意空闲会话 | `/ptt-take designer` |
 | 将讨论形成任务 | 设计者 | `/ptt-mktask`，然后 `/ptt-mktask release N` |
 | 让会话承担一个任务 | 任意空闲会话 | `/ptt-take N`（也可以使用任务名称）；或者开新会话，粘贴 `ptt ready` 打印的命令：`claude -n <name> "/ptt-take N"` |
-| 查看会话的身份 | 任意会话 | `/ptt-whoami`；查看所有人用 `/ptt-whoami all` |
+| 查看会话的身份 | 任意会话 | `/ptt-whoami` |
+| 查看整个项目在等谁、下一步做什么 | 任意会话 | `/ptt-status`（Codex 中用 `$ptt-status`），或在终端运行 `workspace/bin/ptt status`；未读事项附有可直接转交的命令 |
 | 查看与会话有关的新记录及待办事项 | 任意持有者 | `/ptt-inbox`（启用提示词钩子后，也会随你的下一条消息送达） |
 | 简报本会话的工作及需要我决定的事项 | 任意持有者 | `/ptt-brief` |
 | 根据你的话题和要点发送便笺 | 任意会话 | `/ptt-note <收件人>`（designer、integrator 或开放任务的 ID） |

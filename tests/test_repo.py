@@ -321,10 +321,10 @@ class Repo(unittest.TestCase):
         """T0017 amendment 0002: a user-only briefing, without new records."""
         text = " ".join((ROOT / "project/skills/ptt-brief/SKILL.md.in").read_text().split())
         for phrase in ("`<records>/bin/ptt whoami`", "If no holder is bound here",
-                       "`<records>/bin/ptt who`", "`<records>/bin/pr list`",
+                       "`<records>/bin/ptt status`",
                        "`<records>/bin/ptt inbox`", "Designer:", "Integrator:",
                        "Task holder:", "Read the status records and notes",
-                       "`<records>/bin/pr show N`", "pr list all",
+                       "`<records>/bin/pr show N`",
                        "Mark missing or unread evidence Unknown",
                        "never report a change you have not read",
                        "overview line per item, then one topic at a time",
@@ -335,6 +335,8 @@ class Repo(unittest.TestCase):
                        "write no status, note, review, decision, or other record",
                        "do not carry out the reported next steps"):
             self.assertIn(phrase, text)
+
+        self.assertNotIn("pr list", text)
 
     def test_atomic_history_is_defined_once_and_checked_by_content(self):
         def text(*parts):

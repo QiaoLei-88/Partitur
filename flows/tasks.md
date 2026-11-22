@@ -145,7 +145,9 @@ with `ptt show`.
 | Command | Who | Runs |
 | --- | --- | --- |
 | `/ptt-take [designer\|integrator\|task]` | any session | `ptt take`; a task by ID (`T0007`, `0007`, `7`, `T0007.1`), full name (`T0007-wall-distance`), or slug; without argument `ptt tasks` |
-| `/ptt-whoami [name\|all]` | any session | `ptt whoami`: who this session is (reads only); `all`: `ptt who`, `ptt tasks` |
+| `/ptt-whoami [name\|all]` | any session | `ptt whoami`: who this session is (reads only); `all`: holder list and pointer to status for one release |
+| `/ptt-status` | any session | `ptt status`: the whole project, user decisions first, with seen state and carry lines |
+| `/ptt-brief` | holder | project status and own inbox, with a briefing on the records in scope |
 | `/ptt-inbox [name]` | any holder | `ptt inbox`: what is new since the holder last looked, and what waits on it |
 | `/ptt-resume [NAME]` | a cleared or fresh session | `ptt resume`: continue as NAME, bound to this session; without NAME, only list the holders (a handover from `ptt handover` first), binding none |
 | `/ptt-mktask`, `release N`, `amend N` | designer | `ptt mktask`, `ptt ready`, `ptt amend` |

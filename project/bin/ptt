@@ -4,6 +4,7 @@
 Usage (NAME is the holder name a session received when it took its role or
 task; a task is given by its ID, `T0007` (also `0007` or `7`), sub-task
 `T0007.1`, by its full name `T0007-slug`, or by its slug):
+  ptt status [--json]              what waits on whom across the project (read-only)
   ptt who                          whether nudges are on; who holds which role and task,
                                    its session name, and its unseen items (new since its
                                    inbox last looked)
@@ -471,12 +472,16 @@ def nudge_targets(commit):
     return list(dict.fromkeys(out))
 
 
+TOOL_LABELS = {"claude": "Claude Code", "codex": "Codex", "unknown": "unknown tool"}
+INBOX_COMMANDS = {"claude": "/ptt-inbox", "codex": "$ptt-inbox"}
+
+
 def session_tool(sid):
     """Infer a recorded session's tool; unfamiliar IDs stay unknown."""
     # shortcut: UUID versions identify today's tools; revise if their ID formats change.
     if sid and UUID.fullmatch(sid.lower()):
-        return {"4": "Claude Code", "7": "Codex"}.get(sid[14], "unknown tool")
-    return "unknown tool"
+        return {"4": "claude", "7": "codex"}.get(sid[14], "unknown")
+    return "unknown"
 
 
 def queue_codex(sid, text):
@@ -497,6 +502,12 @@ def queue_codex(sid, text):
     return True
 
 
+def carry_line(name, session, tool):
+    address = f"session {session}" if session else f"holder {name} (no session name)"
+    command = INBOX_COMMANDS.get(tool, "/ptt-inbox (Claude Code) or $ptt-inbox (Codex)")
+    return f"in {address} ({TOOL_LABELS.get(tool, tool)}) type {command}"
+
+
 def announce_nudges(commit):
     """Queue Codex notices or print automatic/manual inbox notices.
     A failure here never undoes the commit."""
@@ -513,18 +524,15 @@ def announce_nudges(commit):
     for name, session, sid in targets:
         tool = session_tool(sid)
         text = f"new in your inbox (records {commit}); run `{inbox} inbox {name}`"
-        if sender == "Claude Code" and session and tool == "Claude Code":
-            print(f"nudge: {session} ({tool}): {text}", file=sys.stderr)
+        if sender == "claude" and session and tool == "claude":
+            print(f"nudge: {session} ({TOOL_LABELS[tool]}): {text}", file=sys.stderr)
             nudged = True
             continue
-        if sender == "Codex" and tool == "Codex" and queue_codex(sid, text):
+        if sender == "codex" and tool == "codex" and queue_codex(sid, text):
             print(f"queued: {session or name} (Codex): accepted into queue; delivery unconfirmed",
                   file=sys.stderr)
             continue
-        address = f"session {session}" if session else f"holder {name} (no session name)"
-        command = {"Claude Code": "/ptt-inbox", "Codex": "$ptt-inbox"}.get(
-            tool, "/ptt-inbox (Claude Code) or $ptt-inbox (Codex)")
-        print(f"carry: in {address} ({tool}) type {command}", file=sys.stderr)
+        print("carry: " + carry_line(name, session, tool), file=sys.stderr)
     if nudged:
         print("nudges: in Claude Code, for each session above that ListAgents lists, subscribe "
               "with SendMessage notify_when_idle (no message); on its idle notice, if `ptt nudges` "
@@ -918,6 +926,21 @@ def rename_line(name):
     return f"In Claude Code, {claude}; in Codex, {codex}"
 
 
+def take_offer(what, holder, tool):
+    """Start lines for people and the corresponding argument vectors for launchers."""
+    name = f"{project_code()}-{holder_code(holder)}"
+    lines, launch = {}, []
+    if tool in ("any", "claude"):
+        prompt = f"/ptt-take {what}"
+        lines[TOOL_LABELS["claude"]] = f'claude -n {name} "{prompt}"'
+        launch.append(dict(tool="claude", args=["-n", name, prompt]))
+    if tool in ("any", "codex"):
+        prompt = f"$ptt-take {what}"
+        lines[TOOL_LABELS["codex"]] = f"codex '{prompt}'"
+        launch.append(dict(tool="codex", args=[prompt]))
+    return dict(take=what, holder=holder, start=lines, launch=launch)
+
+
 def take_lines(what, holder, tool="any"):
     """Print ready-to-paste lines that start a session in the workspace root
     taking WHAT (`designer`, `integrator`, or a task as typed: `10`, `7.1`),
@@ -925,12 +948,9 @@ def take_lines(what, holder, tool="any"):
     session name without the hash, until take prints the full name and its
     /rename line; Codex cannot name a session at start, so its line only
     takes. A restricted task prints only its tool's line."""
-    name = f"{project_code()}-{holder_code(holder)}"
     print(f"to take it in a new session, in {REC.parent}:")
-    if tool in ("any", "claude"):
-        print(f'  Claude Code: claude -n {name} "/ptt-take {what}"')
-    if tool in ("any", "codex"):
-        print(f"  Codex: codex '$ptt-take {what}'")
+    for label, line in take_offer(what, holder, tool)["start"].items():
+        print(f"  {label}: {line}")
 
 
 def offer_task(number):
@@ -1076,21 +1096,28 @@ def last_record(i):
     return int(out) if out else None
 
 
+def inactive_step(holder, last, now):
+    if last and now - last > STALE_DAYS * 86400:
+        days = int((now - last) / 86400)
+        return f"no record from {holder} for {days} days"
+
+
+def supervision_items(i, now):
+    if not i["holder"]:
+        return
+    if i["leave_request"]:
+        yield "leave request", f"{i['holder']} asks to leave", i["leave_request"]["path"]
+    if i["done"]:
+        yield "done report", f"{i['holder']} reports done", i["done"]["path"]
+    step = inactive_step(i["holder"], last_record(i), now)
+    if step:
+        yield "holder inactive", step, None
+
+
 def unclear(tasks):
-    """Lines describing tasks whose status is unclear."""
-    out, now = [], time.time()
-    for i in tasks:
-        if i["holder"] is None:
-            continue
-        if i["leave_request"]:
-            out.append(f"task {tid(i['number'])}: {i['holder']} asks to leave")
-        if i["done"]:
-            out.append(f"task {tid(i['number'])}: {i['holder']} reports done")
-        last = last_record(i)
-        if last and now - last > STALE_DAYS * 86400:
-            out.append(f"task {tid(i['number'])}: no record from {i['holder']} for "
-                       f"{int((now - last) / 86400)} days")
-    return out
+    now = time.time()
+    return [f"task {tid(i['number'])}: {step}" for i in tasks
+            for _, step, _ in supervision_items(i, now)]
 
 
 def must_supervise(name, number):
@@ -1683,6 +1710,12 @@ def cmd_who(a):
 
 
 def cmd_whoami(a):
+    if a.name == "all":
+        for holder in status_holders(infos())[0]:
+            print(f"{holder['name']}  {holder['task'] or holder['role']}  "
+                  f"session {holder['session_name'] or 'unknown'}  unseen {holder['unseen']}")
+        print("use `ptt status`")
+        return
     if not a.name:
         a.name = bound_here()
         if not a.name:
@@ -1693,24 +1726,25 @@ def cmd_whoami(a):
     if not held:
         print(f"{a.name} holds nothing; take a role or task with `ptt take`")
         return
+    identity = holder_identity(a.name, held)
     if held[0] == "role":
-        print(f"{a.name}: {held[1]}; supervisor: the user")
+        print(f"{a.name}: {identity['role']}; supervisor: the user")
     else:
         i = held[1]
-        sup = supervisor(i["number"])
-        print(f"{a.name}: {i['kind']} task {tid(i['number'])}-{i['slug']}, level "
-              f"{level(i['number'])}, generation {i['takes']}; supervisor "
-              + (sup or "vacant (the user acts until it is taken)"))
+        sup = identity["supervisor"]
+        if sup == "user" and i["number"] != ROOT:
+            sup = "vacant (the user acts until it is taken)"
+        print(f"{a.name}: {identity['kind']} task {identity['task']}-{identity['slug']}, level "
+              f"{identity['level']}, generation {i['takes']}; supervisor {sup}")
         print(f"charter: {(i['dir'] / 'charter.md').relative_to(REC.parent)}")
-    _, d, sessions = [h for h in holdings() if h[0] == a.name][0]
     sid = session_id()
-    if sessions[-1]:
-        print("session: " + ("this one" if sessions[-1] == sid else
+    if identity["session_id"]:
+        print("session: " + ("this one" if identity["session_id"] == sid else
                              f"another one; continue here with `ptt resume {a.name}`"))
-    name = session_name_of(d)
+    name = identity["session_name"]
     if name:
         print(f"session name: {name}")
-        if sessions[-1] == sid:
+        if identity["session_id"] == sid:
             print(rename_line(name))
 
 
@@ -1781,7 +1815,7 @@ def request_merge(d):
     return pr["merge_commit"](REC.parent / checkout, pr["MAIN"][repo], d.name[:6], decision) or "unknown"
 
 
-def news(name, held, base, commits=None):
+def news(name, held, base, commits=None, items=None):
     """Lines for what changed since `base` that concerns NAME; the commit of
     each line is appended to `commits`, if given."""
     if not base:
@@ -1791,6 +1825,8 @@ def news(name, held, base, commits=None):
     moved = {k: v for k, v in new.items() if k in old and old[k][0] != v[0]}
 
     def sha(area, d, f):
+        if items is not None:
+            items.add((area, d, f))
         place = new[(area, d, f)][0]
         path = f"{area}/{place}/{d}/{f}" if area != "notes" else f"handoff/notes/{f}"
         commit = git("log", "-1", "--format=%h", f"{base}..HEAD", "--", path,
@@ -1810,7 +1846,9 @@ def news(name, held, base, commits=None):
             elif EVENT.match(f) and EVENT.match(f).group(2) in ("done", "leave-request") \
                     and i["holder"] and (i["done"] if "done" in f else i["leave_request"]):
                 kind = "a done report" if "done" in f else "a request to leave"
-                out.append(f"{tid(i['number'])}: {kind} waits on you ({sha(area, d, f)})")
+                sup = supervisor(i["number"]) or "user"
+                target = "you" if sup == name else sup
+                out.append(f"{tid(i['number'])}: {kind} waits on {target} ({sha(area, d, f)})")
         elif area == "tasks" and mine and d == mine["dir"].name and EVENT.match(f):
             kind = EVENT.match(f).group(2)
             if kind in ("amend", "reopen"):
@@ -1849,11 +1887,10 @@ def news(name, held, base, commits=None):
     return out
 
 
-def ended_holds():
-    """Holds that someone else ended, including a later cancellation:
+def ended_holds(include_own=False):
+    """Ending events (only those needing a notice by default), including a later cancellation:
     dicts with the holder's name, its sessions and last session name, the
-    ending event, and a line saying so. A holder's own leave is not listed;
-    it ran the command."""
+    ending event, and a line saying so. A holder's own leave needs no notice."""
     out = []
     dirs = [("the integrator role", ROLES / "integrator")]
     dirs += [(tid(n), d) for _, n, d in all_tasks()]
@@ -1879,12 +1916,15 @@ def ended_holds():
                     line = f"{who('approved_by')} approved {name}'s leaving {what}"
                 else:
                     line = None
-                if line:
+                if line or include_own:
+                    ending = {"close": "closed", "cancel": "cancelled", "leave": "left"}[k]
                     out.append(dict(name=name, sessions=sessions, path=e["path"], line=line,
+                                    end="freed" if e.get("freed_by") else ending, date=e.get("date"),
                                     session_name=session_name,
                                     ended_session_id=e.get("ended_session_id"),
                                     ended_session_name=e.get("ended_session_name")))
-                session_name = None   # a later cancellation must not nudge the old live name
+                if not include_own:  # never nudge an ended name for a later cancellation
+                    session_name = None
     return out
 
 
@@ -1954,6 +1994,189 @@ def inbox_moved(quiet):
     return False
 
 
+def short_task(number):
+    return "T" + ".".join(str(i) for i in key(number))
+
+
+def open_requests():
+    pr = runpy.run_path(str(REC / "bin" / "pr"))
+    result = []
+    for state, directory in pr["requests"](REC / "pr", ("open",)):
+        info, _ = pr["summarize"](state, directory)
+        if info:
+            result.append((directory, info))
+    return result
+
+
+def waiting_rows(tasks, requests):
+    """Actionable steps. The event key matches the inbox item across directory moves."""
+    now = time.time()
+    by_number = {i["number"]: i["holder"] for i in tasks}
+    integrator = role_state("integrator")[0]
+
+    def row(item, step, actor, event=None, report=None, detail=None):
+        return dict(item=item, step=step, actor=actor, event=event,
+                    report=report, detail=detail or f"{item}: {step}")
+
+    for directory, r in requests:
+        tag = f"PR {int(directory.name[:6])}"
+        if re.fullmatch(r"T\d+(?:\.\d+)*", r["task"]):
+            tag += f" ({short_task(r['task'][1:])})"
+        actor = {"integrator": integrator or "integrator", "requester": r["requester"],
+                 "user": "user"}.get(r["actor"]) or "unknown"
+        yield row(tag, r["step"], actor, ("pr", directory.name, r["message"]))
+
+    if integrator:
+        step = inactive_step(integrator, last_write(integrator), now)
+        if step:
+            yield row("integrator", step, "user")
+        # Older or imported role records may have a pending report for the user.
+        for e in reversed(events(ROLES / "integrator")):
+            if e["kind"] == "take":
+                break
+            if e["kind"] in ("done", "leave-request"):
+                kind = "done report" if e["kind"] == "done" else "leave request"
+                yield row(f"integrator {kind}", "awaiting supervisor decision", "user",
+                          report=(integrator, kind))
+                break
+
+    for i in tasks:
+        number, holder, directory = i["number"], i["holder"], i["dir"].name
+        tag = short_task(number)
+        for kind, step, path in supervision_items(i, now):
+            event = ("tasks", directory, path.name) if path else None
+            yield row(f"{tag} {kind}", step, supervisor(number) or "user", event,
+                      report=(holder, kind) if path else None)
+        if i["state"] == "ready":
+            yield row(tag, f"ready to take ({i['slug']})", "user")
+        if not holder:
+            continue
+        for f in i["amended"]:
+            detail = f"amended since your take: {f}; read it with `ptt show {tid(number)}`"
+            yield row(f"{tag} amendment {int(f[:4])}", "awaiting adoption", holder,
+                      ("tasks", directory, f), detail=detail)
+
+    for area, _, f in sorted(tree("HEAD")):
+        if area != "notes":
+            continue
+        path = REC / "handoff" / "notes" / f
+        if not path.is_file():
+            continue
+        to = note_recipient(path) or ROOT
+        if to == "integrator":
+            name, held = integrator, ("role", "integrator")
+        else:
+            name, held = by_number.get(to), ("task", {"number": to})
+        if name and not note_for(f, name, held):
+            continue
+        actor = name or ("integrator" if to == "integrator" else tid(to))
+        detail = (f"a note to you: handoff/notes/{f}{unaddressed(f)}; once read and "
+                  "any outcome recorded where it belongs, delete it (rm, then ptt record)")
+        yield row(f"note {f}", "read the note", actor, (area, "", f), detail=detail)
+
+
+def holder_identity(name, held):
+    task = held[1] if held[0] == "task" else None
+    if task:
+        number = task["number"]
+        d, sid = task["dir"], task["sessions"][-1]
+        role = "designer" if number == ROOT else None
+    else:
+        role = held[1]
+        d, sid = ROLES / role, role_info(role)[2][-1]
+    return dict(name=name, role=role, task=tid(number) if task else None,
+                kind=task["kind"] if task else role, slug=task["slug"] if task else role,
+                level=level(number) if task else 0,
+                supervisor=(supervisor(number) or "user") if task else "user",
+                session_id=sid, session_name=session_name_of(d), tool=session_tool(sid))
+
+
+def status_holders(tasks):
+    holders, unread = [], {}
+    live = [(i["holder"], ("task", i), i["dir"]) for i in tasks if i["holder"]]
+    integ = role_state("integrator")[0]
+    if integ:
+        live.insert(0, (integ, ("role", "integrator"), ROLES / "integrator"))
+    for name, held, d in live:
+        items = set()
+        identity = holder_identity(name, held)
+        identity["unseen"] = len(news(name, held, inbox_base(name, d), items=items))
+        holders.append(identity)
+        unread[name] = items
+    return holders, unread
+
+
+def project_status():
+    tasks, requests = infos(), open_requests()
+    holders, unread = status_holders(tasks)
+    by_name = {h["name"]: h for h in holders}
+    rows = []
+    for r in waiting_rows(tasks, requests):
+        actor, event = r["actor"], r["event"]
+        seen = event not in unread[actor] if actor in unread and event else None
+        carry = carry_command = None
+        if seen is False:
+            h = by_name[actor]
+            tool = h["tool"]
+            carry = carry_line(actor, h["session_name"], tool)
+            carry_command = dict(tool=tool, text=INBOX_COMMANDS.get(tool))
+        rows.append(dict(item=r["item"], step=r["step"], actor=actor, seen=seen,
+                         carry=carry, carry_command=carry_command))
+    rows.sort(key=lambda r: (r["actor"] != "user", r["actor"]))
+
+    takeable = []
+    for i in tasks:
+        if i["state"] == "ready":
+            what = "designer" if i["number"] == ROOT else short_task(i["number"])[1:]
+            takeable.append(take_offer(what, holder_name(i), i["tool"]))
+    integ, generation = role_state("integrator")
+    if not integ:
+        takeable.append(take_offer("integrator", role_name("integrator", generation + 1), "any"))
+    ended = []
+    for e in ended_holds(include_own=True):
+        if e["date"] and 0 <= (date.today() - date.fromisoformat(e["date"])).days < 7:
+            ended.append(dict(holder=e["name"], end=e["end"], date=e["date"],
+                              session_name=e["session_name"], ended_session_name=e["ended_session_name"]))
+    return dict(format=1, nudges=nudges_on(), rows=rows, holders=holders, ended=ended,
+                tasks=[dict(id=tid(i["number"]), slug=i["slug"], state=i["state"],
+                            holder=i["holder"], depends=list(map(tid, i["depends"])),
+                            blocked_by=list(map(tid, i.get("blocked_by", [])))) for i in tasks],
+                takeable=takeable, requests=[dict(number=int(d.name[:6]), title=r["title"],
+                    task=r["task"], repo=r["repo"], step=r["step"], kind=r["kind"],
+                    author=r["author"], requester=r["requester"], writer=r["writer"])
+                    for d, r in requests])
+
+
+def cmd_status(a):
+    state = project_status()
+    if a.json:
+        print(json.dumps(state, ensure_ascii=False))
+        return
+    print("Waiting on the user")
+    if not any(r["actor"] == "user" for r in state["rows"]):
+        print("  none")
+    actor = "user"
+    for r in state["rows"]:
+        if r["actor"] != actor:
+            actor = r["actor"]
+            print(f"Waiting on {actor}")
+        seen = {True: "seen", False: "unseen", None: "no inbox mark for this step"}[r["seen"]]
+        print(f"  {r['item']}: {r['step']} ({seen})")
+        if r["carry"]:
+            print(f"    {r['carry']}")
+    print("Flow")
+    for i in state["tasks"]:
+        if i["state"] in ("closed", "cancelled"):
+            continue
+        detail = i["holder"] or ", ".join(short_task(dep[1:]) for dep in i["blocked_by"])
+        print(f"  {short_task(i['id'][1:])} {i['slug']}: {i['state']}"
+              + (f" ({detail})" if detail else ""))
+    for offer in state["takeable"]:
+        print(f"  Take {offer['take']} as {offer['holder']} in {REC.parent}:")
+        for label, command in offer["start"].items():
+            print(f"    {label}: {command}")
+
+
 def cmd_inbox(a):
     name = a.name or bound_here()
     if not name:
@@ -1971,20 +2194,6 @@ def cmd_inbox(a):
     d = ROLES / held[1] if held[0] == "role" else held[1]["dir"]
     head = git("rev-parse", "HEAD").stdout.strip()
     new = news(name, held, inbox_base(name, d))
-    waits = []
-    if held[0] == "task":
-        i = held[1]
-        if i["leave_request"]:
-            waits.append("your request to leave waits on your supervisor")
-        if i["done"]:
-            waits.append("your done report waits on your supervisor")
-        for f in i["amended"]:
-            waits.append(f"amended since your take: {f}; read it with `ptt show {tid(i['number'])}`")
-    waits += unclear(subtree(name))
-    for f in sorted({f for (area, _, f) in tree("HEAD") if area == "notes"}):
-        if note_for(f, name, held):
-            waits.append(f"a note to you: handoff/notes/{f}{unaddressed(f)}; once read and "
-                         "any outcome recorded where it belongs, delete it (rm, then ptt record)")
     if a.quiet:
         if new:
             print(f"ptt inbox for {name} (new in the records since it last looked):")
@@ -1994,8 +2203,12 @@ def cmd_inbox(a):
         print(f"{name}, new since you last looked:" if new else f"{name}: nothing new")
         for line in new:
             print(f"- {line}")
-        for line in waits:
-            print(f"waits on you: {line}")
+        for row in waiting_rows(infos(), open_requests()):
+            if row["actor"] == name:
+                print(f"waits on you: {row['detail']}")
+            elif row["report"] and row["report"][0] == name:
+                report = "request to leave" if row["report"][1] == "leave request" else "done report"
+                print(f"your {report} waits on {row['actor']}")
     if session_id() and bound_here() != name:
         if new and not a.quiet:
             print(f"this session is not bound to {name}: these items stay new "
@@ -2054,6 +2267,7 @@ def run_main():
             p.add_argument("--" + opt, **kw)
         return p
     add("who")
+    add("status", json=dict(action="store_true"))
     add("nudges")
     sub.choices["nudges"].add_argument("state", nargs="?", choices=("on", "off"))
     add("whoami")

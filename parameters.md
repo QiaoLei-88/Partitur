@@ -55,8 +55,28 @@ Changing one of these means changing the tools or skills that use it.
 | Merge message | `Merge <branch> (pr NNNNNN)` | C18 |
 | Cleanup cooldown | 14 days after the decision (`bin/pr gc --days N` overrides) | C11 |
 | Authorization words | `AtE`, `AtEiYA` | A2, A3 |
-| Skills | `ptt-take`, `ptt-resume`, `ptt-leave`, `ptt-whoami`, `ptt-inbox`, `ptt-mktask`, `ptt-done`, `ptt-close`; `ptt-pr-submit`, `ptt-pr-draft-reply`, `ptt-pr-reply`, `ptt-pr-review`, `ptt-pr-cleanup`; `ptt-disk` | G1, C1 |
+| Skills | `ptt-take`, `ptt-resume`, `ptt-leave`, `ptt-whoami`, `ptt-status`, `ptt-inbox`, `ptt-mktask`, `ptt-done`, `ptt-close`; `ptt-pr-submit`, `ptt-pr-draft-reply`, `ptt-pr-reply`, `ptt-pr-review`, `ptt-pr-cleanup`; `ptt-disk` | G1, C1 |
 | Tools | `<records>/bin/ptt` (roles and tasks), `bin/pr` (requests), `bin/test-run` | |
+
+## Project status
+
+`<records>/bin/ptt status --json` writes one JSON object to stdout. It
+uses the same waiting rows as the terminal report and leaves inbox marks
+in place. Additional fields may appear in format 1. Removing a field or
+changing its type or meaning requires a new format number. Tool identifiers
+are open strings. Adding a tool does not change the format number. Current
+identifiers are `claude` and `codex`; `unknown` means the session ID
+does not identify a tool.
+
+| Field | Contents |
+| --- | --- |
+| `format`, `nudges` | Integer `1`; boolean project-wide nudge setting. |
+| `rows[]` | `item` (short label), `step` (what happens next), `actor` (holder name, user, vacant role/task or unknown). User rows precede rows grouped by actor. `seen` is false for an event new to that actor's inbox, true for a known inbox event outside its unread items, null for a user, unbound actor, or step without an inbox event. `carry` gives the exact manual line when unseen, otherwise null. For an unseen item, `carry_command` has the target `tool` and ready-to-paste `text` (for example `$ptt-inbox` for `codex`). An unknown tool has null text and a manual fallback in `carry`. For other rows `carry_command` is null. The author's stance stays in conversation: reading a review does not complete that step. |
+| `holders[]` | Live `name`, `role` and/or `task` (null when inapplicable), `kind`, `slug`, numeric `level`, `supervisor`, `session_id`, `session_name` (nullable), inferred `tool` identifier, and integer `unseen` count. |
+| `ended[]` | Ending events today and the preceding six local calendar dates, with `holder`, `date` (YYYY-MM-DD), `end` (closed, left, freed, cancelled), last live `session_name` and recorded `ended_session_name` (nullable). |
+| `tasks[]` | All tasks with canonical `id`, `slug`, `state`, current `holder` (nullable), and ID lists `depends` and `blocked_by`. |
+| `takeable[]` | `take` argument, next `holder` name and `start` object mapping each permitted tool’s display name to its complete command. In `launch[]`, each entry has a `tool` identifier and `args`, an ordered array of strings after the executable. In the workspace root, run the configured executable for that tool with these arguments unchanged. For example, `{"tool":"codex","args":["$ptt-take 12.1"]}` passes one argument. |
+| `requests[]` | Open requests with integer `number`, `title`, recorded `task` and `repo`, protocol `step`, latest message `kind` and `author`, original `requester` and latest recording holder `writer` (nullable). |
 
 ## Project choices with a default
 

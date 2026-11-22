@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Run `ptt status` for the next actor on each open item, or `ptt status --json`
+  for format 1, including tool identifiers, launch arguments and inbox commands.
+  Use `/ptt-status` to report the flow in a session.
+  `/ptt-whoami all` points to status for one release. Clear and resume holders
+  after updating their skills.
+- A designer's inbox now lists done reports, leave requests and inactive
+  holders under "waits on you" only for tasks the designer directly
+  supervises. A sub-designer handles those items for its own tasks.
+
 ## v0.1 (2026-11-18)
 
 - Decisions overriding required review comments record their IDs and user reasons.

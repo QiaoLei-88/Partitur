@@ -114,20 +114,29 @@ def summarize(state, d):
     last = front_matter(msgs[-1])
     latest = f"{msgs[-1].stem} by {last.get('author', '?')}"
     kind = last.get("kind", "")
+    actor = step = None
     if state != "open":
         status = state
     elif kind == "review":
         status = "waiting for decision"
+        step = "waits on the author's stance, then on the user"
+        actor = "requester"
     elif kind == "decision":
         if last.get("decision") == "changes-requested":
             status = "waiting for author"
+            step = "changes decided (the author)"
+            actor = "requester"
         else:
+            actor = "integrator"
             status = f"decided {last.get('decision', '?')}, not applied"
     elif last.get("author") == "requester":
         status = "waiting for review"
+        actor = "integrator"
     else:
         status = f"unknown ({msgs[-1].name})"
-    info["latest"] = latest
+    info.update(latest=latest, step=step or status, actor=actor, requester=first.get("session"),
+                message=msgs[-1].name, kind=kind, author=last.get("author"),
+                writer=last.get("session") or last.get("recorded_by"))
     if info["repo"] not in REPOS:
         status += f"; unknown repo {info['repo']!r}"
     return info, status

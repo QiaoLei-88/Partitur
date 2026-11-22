@@ -15,7 +15,8 @@ For a nudge, start at step 3 before running step 1.
    shows only what came after, only in the session bound to the holder (or
    one without a session ID); from another session the items stay new for
    the holder's own session.
-2. Report each line with a suggested next step: read a changed `status.md`
+2. Keep items awaiting another actor apart from this holder's moves.
+   Report each line with a suggested next step: read a changed `status.md`
    and say what it means for your work; read an amendment (`ptt
    show <N>`); read a note to you, first state in one or two sentences your
    understanding of what it asks, proposes, or tells you, then what that
