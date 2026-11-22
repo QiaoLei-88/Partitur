@@ -12,6 +12,11 @@ task; a task is given by its ID, `T0007` (also `0007` or `7`), sub-task
   ptt handover NAME                leave a handover marker: a fresh session continues
                                    NAME with `ptt resume NAME`; the marker puts NAME
                                    first in the list of `ptt resume`
+  ptt handover --check [NAME]      print, and write nothing, the size facts of NAME's
+                                   session (default: the holder bound to this session),
+                                   each with its source or unknown: transcript, stored
+                                   size, context tokens, window, used share, and
+                                   compactions; facts only, no verdict
   ptt unlock [--force]             remove the records lock if its owner is gone
                                    (--force: held on a machine that no longer exists)
   ptt whoami [NAME]                what NAME (default: the holder bound to this
@@ -1190,10 +1195,181 @@ def resume_list():
         print(f"{k}. {n:16} {text}; continue: {skill(f'ptt-resume {n}')}")
 
 
+def complete_lines(data):
+    """DATA up to its last newline: a file still being written ends in a
+    partial line, which is left out."""
+    return data[:data.rfind(b"\n") + 1]
+
+
+def json_lines(data):
+    """The JSON objects of the complete lines of DATA; other lines are skipped."""
+    for line in complete_lines(data).splitlines():
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(entry, dict):
+            yield entry
+
+
+def claude_facts(sid):
+    """The size facts of Claude Code session SID: a list of (fact, value,
+    source). The transcript's format is undocumented: anything unexpected
+    gives unknown."""
+    home = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+    where = f"{home}/projects/*/{sid}.jsonl"
+    found = sorted((home / "projects").glob(f"*/{sid}.jsonl"))
+    if len(found) != 1:
+        why = "not found" if not found else f"{len(found)} files match"
+        return [("transcript", "unknown", f"{why}: {where} (another machine's session "
+                 "is not visible here)")]
+    path = found[0]
+    try:
+        data = path.read_bytes()
+    except OSError as err:
+        return [("transcript", "unknown", f"unreadable: {err}")]
+    facts = [("transcript", str(path), f"found by session ID: {where}"),
+             ("stored size", f"{len(data):,} bytes", "file system")]
+    usage, compactions = None, 0
+    for entry in json_lines(data):
+        compactions += (entry.get("type") == "system"
+                        and entry.get("subtype") == "compact_boundary")
+        message = entry.get("message")
+        if (entry.get("type") == "assistant" and not entry.get("isSidechain")
+                and isinstance(message, dict) and message.get("model") != "<synthetic>"):
+            usage = message.get("usage")
+    keys = ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
+    if isinstance(usage, dict) and all(isinstance(usage.get(k), int) for k in keys):
+        facts.append(("context tokens", f"{sum(usage[k] for k in keys):,}",
+                      "the last assistant message's usage: input + cache read + "
+                      "cache creation"))
+    else:
+        facts.append(("context tokens", "unknown",
+                      "no assistant message with the expected usage fields"))
+    facts += [("context window", "unknown", "no documented source a script can read"),
+              ("used", "unknown", "needs the context window"),
+              ("compactions", str(compactions), "records of type system, subtype "
+               "compact_boundary")]
+    return facts
+
+
+def decoded(path):
+    """The bytes of the file at PATH, decompressed if it ends in .zst, with
+    a decoder already available (Python's compression.zstd, else the zstd
+    program); None if none is."""
+    data = path.read_bytes()
+    if path.suffix != ".zst":
+        return data
+    try:
+        from compression import zstd
+        return zstd.decompress(data)
+    except ImportError:
+        pass
+    except Exception:
+        return None
+    program = shutil.which("zstd")
+    if not program:
+        return None
+    result = subprocess.run([program, "-dcq"], input=data, capture_output=True)
+    return result.stdout if result.returncode == 0 else None
+
+
+def codex_facts(sid):
+    """The size facts of Codex session SID, from its rollout file: a list of
+    (fact, value, source). File-only, without a compatibility promise:
+    anything unexpected gives unknown."""
+    home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+    roots = [home / "sessions", home / "archived_sessions"]
+    where = " or ".join(f"{r}/**/rollout-*-{sid}.jsonl[.zst]" for r in roots)
+    found = sorted(p for r in roots if r.is_dir()
+                   for p in r.rglob(f"rollout-*-{sid}.jsonl*")
+                   if p.name.endswith((".jsonl", ".jsonl.zst")))
+    if len(found) != 1:
+        why = "not found" if not found else f"{len(found)} files match"
+        return [("transcript", "unknown", f"{why}: {where} (another machine's session "
+                 "is not visible here)")]
+    path = found[0]
+    try:
+        facts = [("transcript", str(path), "matched by session ID"),
+                 ("stored size", f"{path.stat().st_size:,} bytes", "file system")]
+        data = decoded(path)
+    except OSError as err:
+        return [("transcript", "unknown", f"unreadable: {err}")]
+    rest = ["context tokens", "context window", "used", "compactions"]
+    if data is None:
+        return facts + [(f, "unknown", "no zstd decoder available") for f in rest]
+    entries = list(json_lines(data))
+    head = entries[0] if entries else {}
+    if head.get("type") != "session_meta" or (head.get("payload") or {}).get("id") != sid:
+        return facts + [(f, "unknown", "the first record is not this session's session_meta")
+                        for f in rest]
+    facts[0] = (facts[0][0], facts[0][1], "matched by session ID; session_meta.payload.id agrees")
+    tokens = window = None
+    for entry in entries:
+        payload = entry.get("payload")
+        if (entry.get("type") == "event_msg" and isinstance(payload, dict)
+                and payload.get("type") == "token_count"
+                and isinstance(payload.get("info"), dict)):
+            info = payload["info"]
+            last = (info.get("last_token_usage") or {}).get("total_tokens")
+            if isinstance(last, int):
+                tokens, window = last, info.get("model_context_window")
+    source = "the latest token_count event"
+    if tokens is None:
+        facts.append(("context tokens", "unknown", "no token_count event with "
+                      "last_token_usage.total_tokens"))
+    else:
+        facts.append(("context tokens", f"{tokens:,}",
+                      f"{source}: info.last_token_usage.total_tokens"))
+    if not isinstance(window, int) or window <= 0:
+        facts.append(("context window", "unknown", f"{source}: no model_context_window"))
+    else:
+        facts.append(("context window", f"{window:,}", f"{source}: info.model_context_window"))
+    if facts[-1][1] == "unknown" or tokens is None:
+        facts.append(("used", "unknown", "needs context tokens and window"))
+    else:
+        facts.append(("used", f"{100 * tokens / window:.0f}%", "context tokens / window"))
+    facts.append(("compactions", str(sum(e.get("type") == "compacted" for e in entries)),
+                  "records of type compacted"))
+    return facts
+
+
+def handover_check(name):
+    """Print the size facts of the session bound to holder NAME, each with
+    its source or unknown. Reads only; writes nothing."""
+    hits = [h for h in holdings() if h[0] == name]
+    need(hits, f"{name} holds nothing")
+    sessions = hits[0][2]
+    sid = sessions[-1] if sessions else None
+    tool = session_tool(sid)
+    print(f"{name}: session {session_name_of(hits[0][1]) or 'unnamed'}, ID {sid or 'none'}, "
+          f"{TOOL_LABELS.get(tool, tool)} (from the recorded ID)")
+    if not sid:
+        facts = [("transcript", "unknown", "no session is bound")]
+    elif tool == "claude":
+        facts = claude_facts(sid)
+    elif tool == "codex":
+        facts = codex_facts(sid)
+    else:
+        facts = [("transcript", "unknown", "the tool is not known from the session ID")]
+    for fact, value, source in facts:
+        print(f"  {fact + ':':16} {value}  ({source})")
+    print("These are facts, not a verdict: whether to clear follows from unfinished "
+          "work, not from the numbers.")
+
+
 def cmd_handover(a):
     """Leave a handover marker for NAME, which puts it first in the list of
     `ptt resume` without a name; a fresh session continues it with `ptt
-    resume NAME`. Only the session bound to NAME does."""
+    resume NAME`. Only the session bound to NAME does. With --check, print
+    the size facts of NAME's session instead (NAME defaults to the holder
+    bound to this session) and write nothing."""
+    if a.check:
+        name = a.name or bound_here()
+        need(name, "no holder is bound to this session; name one: ptt handover --check NAME")
+        handover_check(name)
+        return
+    need(a.name, "name the holder: ptt handover NAME")
     hits = [h for h in holdings() if h[0] == a.name]
     need(hits, f"{a.name} holds nothing")
     sessions = hits[0][2]
@@ -2334,7 +2510,8 @@ def run_main():
     add("tasks", all=dict(action="store_true"))
     add("inbox", quiet=dict(action="store_true"), hook=dict(action="store_true"))
     add("unlock", force=dict(action="store_true"))
-    add("handover", "name")
+    add("handover", check=dict(action="store_true"))
+    sub.choices["handover"].add_argument("name", nargs="?")
     sub.choices["inbox"].add_argument("name", nargs="?")
     add("show", "task")
     add("take", "what")
