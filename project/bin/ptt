@@ -1093,21 +1093,28 @@ def last_record(i):
     return int(out) if out else None
 
 
+def inactive_step(holder, last, now):
+    if last and now - last > STALE_DAYS * 86400:
+        days = int((now - last) / 86400)
+        return f"no record from {holder} for {days} days"
+
+
+def supervision_items(i, now):
+    if not i["holder"]:
+        return
+    if i["leave_request"]:
+        yield "leave request", f"{i['holder']} asks to leave", i["leave_request"]["path"]
+    if i["done"]:
+        yield "done report", f"{i['holder']} reports done", i["done"]["path"]
+    step = inactive_step(i["holder"], last_record(i), now)
+    if step:
+        yield "holder inactive", step, None
+
+
 def unclear(tasks):
-    """Lines describing tasks whose status is unclear."""
-    out, now = [], time.time()
-    for i in tasks:
-        if i["holder"] is None:
-            continue
-        if i["leave_request"]:
-            out.append(f"task {tid(i['number'])}: {i['holder']} asks to leave")
-        if i["done"]:
-            out.append(f"task {tid(i['number'])}: {i['holder']} reports done")
-        last = last_record(i)
-        if last and now - last > STALE_DAYS * 86400:
-            out.append(f"task {tid(i['number'])}: no record from {i['holder']} for "
-                       f"{int((now - last) / 86400)} days")
-    return out
+    now = time.time()
+    return [f"task {tid(i['number'])}: {step}" for i in tasks
+            for _, step, _ in supervision_items(i, now)]
 
 
 def must_supervise(name, number):
