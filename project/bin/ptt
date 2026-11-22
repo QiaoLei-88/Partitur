@@ -186,7 +186,11 @@ def die(msg):
 
 
 def front_matter(path):
-    lines = path.read_text().splitlines()
+    return parse_front_matter(path.read_text())
+
+
+def parse_front_matter(text):
+    lines = text.splitlines()
     fields, body = {}, ""
     if lines and lines[0] == "---":
         for i, line in enumerate(lines[1:], 1):
