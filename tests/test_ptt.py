@@ -1634,8 +1634,12 @@ else:
                                r"\(records [0-9a-f]+\); run "
                                r"`workspace/bin/ptt inbox (\S+)`$", r.stderr, re.M)
             if found:
-                self.assertIn("\nnudges: in Claude Code, for each session above that ListAgents "
-                              "lists, subscribe with SendMessage notify_when_idle", r.stderr)
+                for phrase in ("one nudge per target per turn", "its latest records commit",
+                               "subscribe once with SendMessage notify_when_idle (no message)",
+                               "on its idle notice", "if `ptt nudges` still says on",
+                               "one line: nudged <session> (records <commit>)",
+                               "No report or new topic"):
+                    self.assertIn(phrase, r.stderr)
             for session, holder in found:
                 self.assertEqual(session, names[holder])
             return [holder for _, holder in found]

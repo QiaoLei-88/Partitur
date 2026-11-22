@@ -183,11 +183,14 @@ The inbox rules stay the one source of what is news:
    or `$ptt-inbox`. Without a recorded name it gives the holder and
    "no session name"; an unknown tool gets both commands. This applies to
    every record, including notes *(Proposed, D19)*.
-2. The writer's session, in Claude Code, sends a nudge only to a session
-   that `ListAgents` lists by that name. It subscribes with `SendMessage`
+2. The Claude Code writer collects the turn's nudge lines and sends one nudge
+   per target per turn, using that target's latest records commit. For a
+   session listed by name in `ListAgents`, it subscribes once with `SendMessage`
    `notify_when_idle` and no message, whatever state the session shows, so
    that nothing reaches a busy session, and on the idle notice sends the
-   text, and nothing else, if `ptt nudges` still says on. For each target
+   latest text, and nothing else, if `ptt nudges` still says on. On sending,
+   give the user one line: `nudged <session> (records <commit>)`. No report
+   or new topic. For each target
    absent from `ListAgents`, it tells the user: in session `<name>` (Claude
    Code) type `/ptt-inbox`.
 3. Between Codex sessions, `ptt` runs `codex queue --thread <recorded UUID>

@@ -534,10 +534,13 @@ def announce_nudges(commit):
             continue
         print("carry: " + carry_line(name, session, tool), file=sys.stderr)
     if nudged:
-        print("nudges: in Claude Code, for each session above that ListAgents lists, subscribe "
-              "with SendMessage notify_when_idle (no message); on its idle notice, if `ptt nudges` "
-              "still says on, send only the text after `): `. For each session absent from "
-              "ListAgents, tell the user: in session <name> (Claude Code) type /ptt-inbox.",
+        print("nudges: in Claude Code, collect this turn's nudge lines. Send one nudge per target "
+              "per turn, using its latest records commit. For each target listed by ListAgents, "
+              "subscribe once with SendMessage notify_when_idle (no message); on its idle notice, "
+              "if `ptt nudges` still says on, send only its latest text after `): `. On sending, "
+              "give the user one line: nudged <session> (records <commit>). No report or new topic. "
+              "For each session absent from ListAgents, tell the user: "
+              "in session <name> (Claude Code) type /ptt-inbox.",
               file=sys.stderr)
 
 
