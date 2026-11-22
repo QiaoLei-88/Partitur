@@ -138,18 +138,16 @@ comment:
 > `calc 1/0` now ends with a Python traceback. It should print an error
 > and exit with status 1. Tested: 9 tests passed; `1/0` tried by hand.
 
-and a recommendation:
+The worker records a one-line response: "Agree with all changes as reviewed."
+The integrator asks:
 
 ```
-Request 1: what happens to it?
-1. (recommended) Request changes: division by zero must fail cleanly
-2. Merge as it is
-3. No decision, discuss further
+Decide PR 1, review 2?
+1. (recommended) Changes as in review 2 (the author agrees)
+2. No decision, discuss further
 ```
 
-Before you decide, the worker receives the review and states agreement
-or disagreement per comment, giving a reason for disagreement. The change
-plan comes after the decision.
+If the worker disagrees, you see both views on the disputed comment here.
 
 **Review recommends; you decide.** Nothing reaches the main branch on a
 session's judgment alone. You answer `1 AtE`, and the integrator records
@@ -187,13 +185,16 @@ flowchart LR
   R -- "/ptt-resume worker-T0001<br>reads" --> S2["Fresh session<br>same holder, worker-T0001"]
 ```
 
-After your decision requests changes, `/ptt-pr-draft-reply` briefs the
-approach per comment, the resulting commits, and planned verification.
-You can ask to see the proposed diff or reply text. When you approve the
-plan with `/ptt-pr-reply`, the worker carries it out and records the reply
-from the actual results. The integrator reviews again (`/ptt-pr-review 1`):
+After your decision requests changes, the worker carries them out and
+records the reply. Only departures from its response need a separate
+brief with `/ptt-pr-draft-reply`. Commits and verification stay in the
+reply. The integrator reviews again (`/ptt-pr-review 1`):
 the comment is resolved, the tests pass, and it recommends merging.
 You answer `1 AtE`, and the integrator merges.
+
+Older requests without `review_flow: response` keep the earlier timing.
+The author gives a stance in conversation, then briefs the plan after
+a changes-requested decision and carries it out on approval.
 
 ## 5. Done, and checked by the one who asked
 

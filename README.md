@@ -92,7 +92,7 @@ v0.N". A version is a tag `v0.N` or a commit.
 | send a note from your topic and gist | any | `/ptt-note <recipient>` (designer, integrator, or an open task's ID) |
 | continue a role after `/clear` or in a fresh session | the continuing session | `/ptt-resume <name>` (without a name, it lists the holders, the one that left a handover at its quiet point first) |
 | submit finished work for review | the task holder | `/ptt-pr-submit` |
-| answer a review | the task holder | stance before the decision; after changes are requested, `/ptt-pr-draft-reply` briefs the plan (details on request), then `/ptt-pr-reply` carries it out and records the reply (`/ptt-pr-submit draft` likewise before submitting) |
+| answer a review | the task holder | record one `response` when changes are requested in review; the integrator asks for one decision. Carry it out with `/ptt-pr-reply`, using `/ptt-pr-draft-reply` only for departures from the response. Requests without `review_flow: response` keep the stance in conversation and the brief after the decision. |
 | review and carry out your decision | the integrator (`/ptt-take integrator`) | `/ptt-pr-review` |
 | report a task done / accept it | holder / its supervisor | `/ptt-done` / `/ptt-close N` |
 | turn automatic nudges between sessions on or off | any | `/ptt-nudges on` / `/ptt-nudges off` |

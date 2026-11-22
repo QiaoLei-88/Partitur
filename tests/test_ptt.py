@@ -472,6 +472,59 @@ else:
         self.ptt("cancel", n, "--as", d, "--reason", "superseded")
         self.assertTrue(any((self.rec / "tasks" / "cancelled").iterdir()))
 
+    def test_review_response_and_early_decision(self):
+        author = self.ptt("take", "designer", session="D").stdout.strip()
+        integrator = self.ptt("take", "integrator", session="I").stdout.strip()
+        directory = self.rec / "pr/open/000001-probe"
+        directory.mkdir(parents=True)
+        (self.rec / "pr/repos").write_text("code code master\n")
+        head = "a" * 40
+
+        def message(name, fields, body="", writer="I", error=None):
+            path = directory / name
+            path.write_text(f"---\nkind: {name[5:-3]}\nhead: {head}\n{fields}\n---\n{body}\n")
+            if error:
+                self.assertIn(error, self.refused("record", "-m", name, str(path), session=writer))
+                path.unlink()
+            else:
+                self.ptt("record", "-m", name, str(path), session=writer)
+
+        def step():
+            return run(str(self.rec / "bin/pr"), "list").stdout
+
+        changes = f"session: {integrator}\nrecommendation: changes-requested"
+        fields = f"author: requester\nsession: {author}"
+        response = fields + "\nreview: 0002"
+        decision = f"author: user\nrecorded_by: {integrator}\ndecision: changes-requested"
+        message("0001-request.md", fields + "\nreview_flow: response\nrepo: code", writer="D")
+        message("0002-review.md", changes, "C1: Check the bound.")
+        self.assertIn("waiting for the author's response", step())
+        self.status_row("PR 1", "waiting for the author's response", author, False)
+        message("0003-response.md", response, "Agree with all changes as reviewed.",
+                writer="I", error="request author")
+        message("0003-response.md", response, "Agree with all changes as reviewed.", writer="D")
+        self.assertIn("waiting for decision", step())
+        self.status_row("PR 1", "waiting for decision", "user", None)
+        self.assertIn("new response 0003, waiting for decision", self.ptt("inbox", session="I").stdout)
+        message("0004-response.md", response, "Again.", writer="D", error="unanswered")
+        message("0004-decision.md", decision + "\nresponse: none", error="cite response 0003")
+        message("0004-decision.md", decision + "\nresponse: 0003")
+        message("0005-reply.md", fields, writer="D")
+        self.assertIn("waiting for review", step())
+        message("0006-review.md", changes)
+        message("0007-response.md", response, "Stale round.", writer="D", error="current review")
+        message("0007-decision.md", decision, error="response: none")
+        message("0007-decision.md", decision + "\nresponse: none")
+        self.assertIn("response: none", run(str(self.rec / "bin/pr"), "show", "1").stdout)
+        self.assertIn("waiting for author", step())
+        self.status_row("PR 1", "changes decided (the author)", author, False)
+        message("0008-response.md", fields + "\nreview: 0006", "Late.", writer="D", error="unanswered")
+        message("0008-reply.md", fields, writer="D")
+        message("0009-review.md", f"session: {integrator}\nrecommendation: merge")
+        self.assertIn("waiting for decision", step())
+        self.status_row("PR 1", "waiting for decision", "user", None)
+        message("0010-response.md", fields + "\nreview: 0009", "Agree.", writer="D", error="unanswered")
+
     def test_integrator_cannot_leave_with_decision_not_carried_out(self):
         self.ptt("take", "integrator")
         d = self.rec / "pr" / "open" / "000001-x"
@@ -1034,7 +1087,7 @@ else:
         row = self.status_row(item, "waiting for review", integ, False)
         self.assertEqual(row["carry_command"], {"tool": "unknown", "text": None})
         self.assertIn("(unknown tool)", row["carry"])
-        message("0002-review.md", f"author: reviewer\nsession: {integ}", "I")
+        message("0002-review.md", f"author: reviewer\nsession: {integ}\nrecommendation: changes-requested", "I")
         step = "waits on the author's stance, then on the user"
         row = self.status_row(item, step, worker, False)
         name = self.ptt("whoami", worker).stdout.split("session name: ")[1].splitlines()[0]
@@ -1634,8 +1687,12 @@ else:
                                r"\(records [0-9a-f]+\); run "
                                r"`workspace/bin/ptt inbox (\S+)`$", r.stderr, re.M)
             if found:
-                self.assertIn("\nnudges: in Claude Code, for each session above that ListAgents "
-                              "lists, subscribe with SendMessage notify_when_idle", r.stderr)
+                for phrase in ("one nudge per target per turn", "its latest records commit",
+                               "subscribe once with SendMessage notify_when_idle (no message)",
+                               "on its idle notice", "if `ptt nudges` still says on",
+                               "one line: nudged <session> (records <commit>)",
+                               "No report or new topic"):
+                    self.assertIn(phrase, r.stderr)
             for session, holder in found:
                 self.assertEqual(session, names[holder])
             return [holder for _, holder in found]

@@ -1,6 +1,6 @@
 ---
 name: ptt-pr-reply
-description: "Release the answer to a review of this branch's local request: carry out the plan drafted with /ptt-pr-draft-reply in this conversation (commits, tests) and record the reply. Without such a draft, asks first. Argument: none or the request number N."
+description: "Record the author's response to a changes-requested review, or carry out the user's decision and record the reply. Argument: none or the request number N."
 disable-model-invocation: true
 ---
 
@@ -8,7 +8,8 @@ disable-model-invocation: true
 
 The command, or an AtE naming these records, approves the records this skill
 writes; other work, such as changing the branch, needs AtE (rules file) or a
-draft the user saw (below). You write only your own new message files:
+draft the user saw. For a marked request, the recorded decision specifies
+the approved work and reply. You write only your own new message files:
 never edit a message or move a request.
 
 The branch is the one the user names; otherwise the branch of the worktree
@@ -24,28 +25,51 @@ closed, report its state and decision and stop. A merged, rejected, or
 withdrawn request takes no draft or reply; a pending draft of it lapses.
 A follow-up is a new request (`/ptt-pr-submit`).
 
-Read `<records>/bin/pr show N`, the latest review and its decision. Follow
-the rules file's review timing: before the current review has a decision,
-give only the author's stance per comment and stop, without a change plan
-or execution question. A merge, reject, or withdraw decision ends the
-reply even if the request has not yet moved. Continue only after a
-decision requesting changes, checking that any draft answers this review.
+Read `<records>/bin/pr show N`, including the first message, latest review
+and any decision for that round. A merge, reject or withdrawal ends the
+reply even if the request has not yet moved.
 
-After a draft of this request in this conversation (`/ptt-pr-draft-reply`),
-this command, or an AtE naming it, approves exactly the drafted plan with
-the user's changes: its commits, their tests, and recording the reply.
-Write the reply from the agreed plan and its actual results. If carrying
-it out needs more than the plan, stop and ask.
+**Before the decision.** For a request marked `review_flow: response`,
+only a review recommending `changes-requested` takes a response. Check the
+reviewed code. Record one `MMMM-response.md` for this review, by the
+request author, at the next free message number. Use the header below.
+When all comments are agreed as reviewed, the whole body is one line:
+`Agree with all changes as reviewed.` Otherwise state the stance per ID,
+the reason for each disagreement and the intended change wherever it
+differs from the comment. Group agreements that need no explanation.
+Record just this file with `<records>/bin/ptt record --as NAME -m
+"pr NNNNNN: response to review RRRR" <file>`. The recorded review
+authorizes the response alone, whether it reaches the author through an
+inbox, prompt hook or nudge. If the round already
+has a response or decision, reread it; never send a second response.
+Leave the decision question to the integrator.
 
-Without a draft of it in this conversation (also after `/clear`), do
-nothing yet; ask:
-
+```markdown
+---
+request: NNNNNN
+message: MMMM
+kind: response
+author: requester
+session: <request holder>
+date: <YYYY-MM-DD>
+review: RRRR
+head: <reviewed head>
+---
 ```
-No draft for request NNNNNN in this conversation. Decide:
-1. Draft first (recommended): /ptt-pr-draft-reply NNNNNN; nothing written
-2. Do the whole chain: change the code per the comments, commit, record the reply
-3. No decision, discuss further
-```
+
+**After changes are decided.** Read the decision and the cited response.
+Carry out the approved changes and record the reply directly. If the
+decision departs from the response, use `/ptt-pr-draft-reply` to brief
+only the departures first; carry them out on approval. If the user decided
+before the response, follow the decision and brief any unresolved choices.
+A decision in a different round cannot authorize changes to this round.
+
+**Legacy request** (no `review_flow: response` in the first message).
+Before the decision, state agreement per comment in conversation,
+with reasons for disagreement, and stop. After changes are requested,
+carry out the approved conversation draft from `/ptt-pr-draft-reply`.
+Without one, ask the user to decide: draft first (recommended), authorize
+the changes, tests and reply together, or continue the discussion.
 
 If several requests need answers, give an overview line per request, then
 report one request per message (rules file). Use a numbered decision list
@@ -72,14 +96,14 @@ file, review timing); a reply pins the new head and returns the request to
    later; after a rewrite give the new `base` if it changed, the old-to-new
    SHA map, and a `git range-diff <base>..<old head> <base>..<new head>`
    summary.
-2. Write `MMMM-reply.md` (one more than the highest `MMMM`), answering every
-   comment by ID from the agreed plan and its actual results
-   (`C1: fixed in <sha>`, `C2: disagree, because ...`). List
+2. Write `MMMM-reply.md` at the next number. Cite the decision, state whether
+   it was implemented as approved, and list only departures by comment ID.
+   For a legacy request answer each comment by ID. List
    `MMMM-*` again; if another file has your number and is already
    recorded, rename yours to the next free one.
 3. Record only it: `<records>/bin/ptt record -m "pr NNNNNN: reply MMMM" <file>`.
-4. Report only the resulting commits, the verification, and any departure
-   from the agreed plan. Show the reply text if the user asks.
+4. Report only departures from the approved changes, or one line confirming
+   completion. Keep commit and verification evidence in the reply.
 
 ## Template
 
@@ -99,7 +123,7 @@ head: <full SHA of the branch tip now under review>
 
 # Reply
 
-C1: <answer>
+Decision MMMM: <implemented as approved, or list departures by ID below>.
 
 ## Resulting commits
 `git log --oneline <base>..<head>`; identify folds, splits, and additions.
@@ -110,5 +134,5 @@ summary from step 1.
 What was re-run for the new head, with results.
 
 ## Departures from the plan
-What changed from the agreed plan and why, or "none".
+Comment IDs, actual departures and reasons, or "none".
 ```

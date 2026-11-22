@@ -139,25 +139,21 @@ class Repo(unittest.TestCase):
         self.assertIn("Then go on read-only as after a take", resume)
         self.assertIn("what remains, from `status.md`", resume)
 
-    def test_take_and_resume_repeat_rename_in_the_final_report(self):
-        """T0021 amendment 0003: keep the reminder, after the overview."""
-        def text(name):
-            return " ".join((ROOT / "project/skills" / name / "SKILL.md.in").read_text().split())
-        take = text("ptt-take")
-        resume = text("ptt-resume")
-        for wording in (take, resume):
-            for phrase in ("final report (plan or decision list)", "`/rename <name>`",
-                           "recorded session name", "the business items",
-                           "first action: in this session (`<tool>`)"):
-                self.assertIn(phrase, wording)
-        for phrase in ('`ListAgents` ("This session is ...")',
-                       "omit the reminder when they match",
-                       "In Codex the current name cannot be read, so always list the reminder after the overview",
-                       "Introduce any decision options with their own question line"):
-            self.assertIn(phrase, take)
-        self.assertIn("After the overview in the final report", take)
-        self.assertIn("apply the rename check in `/ptt-take`, step 4", resume)
-        self.assertIn("give the rename reminder after the overview", resume)
+    def test_rename_leads_the_closing_actions_until_the_name_matches(self):
+        expected = " ".join("""
+            After a take or resume, while the session does not carry its recorded name,
+            the report's closing list of the user's actions starts with the rename line
+            (in this session (`<tool>`) type `/rename <name>`); a labelled decision
+            message still ends with its `ALL1 AtE` line. Claude Code checks its name
+            with `ListAgents` before each report and repeats the item until it matches;
+            Codex, which cannot check, gives it once.
+        """.split())
+        paths = ["templates/rules.md", "project/skills/ptt-take/SKILL.md.in",
+                 "project/skills/ptt-resume/SKILL.md.in"]
+        for path in paths:
+            self.assertIn(expected, " ".join((ROOT / path).read_text().split()), path)
+        self.assertIn("Introduce any decision options with their own question line",
+                      (ROOT / paths[1]).read_text())
 
     def test_rules_name_commands_in_the_sessions_tool(self):
         rules = " ".join((ROOT / "templates" / "rules.md").read_text().split())
@@ -298,10 +294,14 @@ class Repo(unittest.TestCase):
               Then take up that topic alone: its goal in one line; where it
               stands; and the user's part, one of three:
               - None: say why, and who drives the work now.
-              - An action: where, and the exact text ready to paste (in session
-                `<name>` (`<tool>`) type `<command>`; in a terminal in
-                `<directory>` run `<command>`); without such text, the steps
-                and what to check. Do yourself what the tools let you.
+              - An action, only for what this session cannot do itself (typing in another
+                session, `/clear`, `/rename`, `/ptt-take`, a terminal it cannot reach):
+                where, and the exact text ready to paste (in session `<name>` (`<tool>`) type
+                `<command>`; in a terminal in `<directory>` run `<command>`), checked against
+                the command's own arguments; without such text, the steps and what to check.
+              - Records this session can write (its own request, reply, close, note, or
+                several at once) are a decision naming the records, carried out on AtE by
+                following each command's skill; never a command for the user to type.
               - A decision: first its conflict, two sides (X against Y), wording
                 or behaviour, apart from the background; then the options that
                 resolve it, each with its cost and gain, as its own decision
@@ -312,6 +312,10 @@ class Repo(unittest.TestCase):
               no pronoun without a clear antecedent.
         """.split())
         self.assertIn(expected + " - When the user must decide,", rules)
+        action = expected[expected.index("- An action,"):expected.index(" - A decision:")]
+        for name in ("ptt-take", "ptt-resume"):
+            skill = ROOT / "project/skills" / name / "SKILL.md.in"
+            self.assertIn(action, " ".join(skill.read_text().split()), name)
         for name in ("ptt-take", "ptt-resume", "ptt-inbox"):
             text = " ".join((ROOT / "project/skills" / name / "SKILL.md.in").read_text().split())
             self.assertIn("Report as the rules file says: an overview line per item, "
@@ -402,70 +406,58 @@ class Repo(unittest.TestCase):
         self.assertNotIn("`reply [N]`", text("ptt-pr-submit"))
         self.assertIn("Write nothing", text("ptt-pr-draft-reply"))
         self.assertIn("/ptt-pr-reply", text("ptt-pr-draft-reply"))
-        self.assertIn("No draft for request NNNNNN in this conversation", text("ptt-pr-reply"))
+        self.assertIn("Without one, ask the user to decide: draft first", text("ptt-pr-reply"))
         self.assertIn("kind: reply", text("ptt-pr-reply"))
 
-    def test_review_reply_brief_follows_the_decision_and_keeps_details_on_request(self):
+    def test_review_response_and_legacy_timing_in_the_skills(self):
         def text(*parts):
             return " ".join(ROOT.joinpath(*parts).read_text().split())
         rules = text("templates", "rules.md")
-        expected = " ".join("""
-            Review timing: a review reaches the author before the user's
-            decision. Before that decision, the author states agreement or
-            disagreement per comment, one line each, with reasons for
-            disagreement; no change plan or execution question. After a
-            decision requesting changes, `ptt-pr-draft-reply` briefs the plan;
-            `ptt-pr-reply` carries out the approved plan and records its results.
-        """.split())
-        self.assertIn(expected, rules)
+        self.assertIn("one recorded `response` before the user decides", rules)
+        self.assertIn("A merge recommendation needs no response", rules)
+        self.assertIn("For a request without the marker, use the earlier timing", rules)
         draft = text("project", "skills", "ptt-pr-draft-reply", "SKILL.md.in")
-        expected_brief = " ".join("""
-            2. Brief the user on the plan, one line per item: per comment ID,
-            agree or disagree and the approach (with the reason when
-            disagreeing); the commit design after the change, one line per
-            resulting commit, saying which existing commits are folded into,
-            split, or added, and whether history is rewritten (recovery tag);
-            the verification planned and what is Unknown. No diffs and no reply
-            text unless the user asks; `ptt-pr-reply` writes the reply from the
-            agreed plan and its results.
-        """.split())
-        self.assertIn(expected_brief, draft)
-        reply = text("project", "skills", "ptt-pr-reply", "SKILL.md.in")
-        for wording in (draft, reply):
-            self.assertIn("before the current review has a decision", wording)
-            self.assertIn("without a change plan or execution question", wording)
-            self.assertIn("Continue only after a decision requesting changes", wording)
-            self.assertIn("even if the request has not yet moved", wording)
-            self.assertNotIn("{fill:", wording)
-            self.assertNotIn("A decided request takes no", wording)
+        self.assertIn("Brief only the departures", draft)
+        self.assertIn("before the decision, give the author's stance per comment", draft)
+        self.assertIn("After a changes-requested decision, brief the plan per ID", draft)
         self.assertIn("Write nothing: no file, no commit, no recorded message", draft)
-        self.assertNotIn("without waiting for a decision", reply)
-        self.assertIn("Write the reply from the agreed plan and its actual results", reply)
-        self.assertIn("Report only the resulting commits, the verification, and any departure", reply)
+        self.assertIn("folds, splits, additions, recovery tag", draft)
+        reply = text("project", "skills", "ptt-pr-reply", "SKILL.md.in")
+        for phrase in ("kind: response", "review: RRRR", "Agree with all changes as reviewed.",
+                       "never send a second response"):
+            self.assertIn(phrase, reply)
+        self.assertIn("**Legacy request**", reply)
+        self.assertIn("Report only departures from the approved changes", reply)
         self.assertIn("## Resulting commits", reply)
         self.assertIn("## Departures from the plan", reply)
+        for wording in (draft, reply):
+            self.assertIn("even if the request has not yet moved", wording)
+            self.assertNotIn("{fill:", wording)
         inbox = text("project", "skills", "ptt-inbox", "SKILL.md.in")
-        self.assertIn("before the decision, stance only", inbox)
-        self.assertIn("after changes are requested, `/ptt-pr-draft-reply`", inbox)
-        self.assertIn("without a recorded reply", inbox)
-        self.assertNotIn("Replies and updates may come at any time", text("flows", "requests.md"))
-        self.assertNotIn("plan and reply text", text("README.md"))
-        self.assertNotIn("修改计划和回复全文", text("README.zh-CN.md"))
+        self.assertIn("review nudge authorizes one recorded response", inbox)
+        self.assertIn("On a legacy request the stance stays in conversation", inbox)
+        review = text("project", "skills", "ptt-pr-review", "SKILL.md.in")
+        self.assertIn("Changes as in review R (the author agrees; recommended)", review)
+        self.assertIn("No rebuttal review", review)
+        self.assertIn("response: <number considered, or none", review)
+        self.assertIn("review_flow: response", text("project", "skills", "ptt-pr-submit", "SKILL.md.in"))
 
     def test_user_docs_describe_the_same_review_reply_sequence(self):
         cases = {
-            "README.md": ("stance before the decision", "after changes are requested",
-                          "details on request"),
-            "README.zh-CN.md": ("决定前逐条表态", "决定要求修改后", "细节可按需查看"),
-            "GETTING-STARTED.md": ("Before you decide", "After your decision requests changes",
-                                   "proposed diff or reply text"),
-            "GETTING-STARTED.zh-CN.md": ("你决定前", "决定要求修改后", "拟议差异或回复文字"),
+            "README.md": ("record one `response`", "one decision", "only for departures"),
+            "README.zh-CN.md": ("作者记录一次表态", "作一次决定", "只有决定偏离先前表态的部分"),
+            "GETTING-STARTED.md": ("records a one-line response", "After your decision requests changes",
+                                   "departures from its response"),
+            "GETTING-STARTED.zh-CN.md": ("用一行记录表态", "你决定要求修改后", "只有决定偏离先前表态的部分"),
         }
         for name, phrases in cases.items():
             wording = " ".join((ROOT / name).read_text().split())
             for phrase in phrases:
                 self.assertIn(phrase, wording, name)
             self.assertLess(wording.index(phrases[0]), wording.index(phrases[1]), name)
+            if name.endswith(".zh-CN.md"):
+                self.assertIn("review_flow: response", wording)
+                self.assertLess(wording.index(phrases[-1]), wording.index("旧请求"), name)
 
     def test_reviews_and_done_reports_keep_evidence_separate(self):
         def text(*parts):

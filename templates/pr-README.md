@@ -23,11 +23,12 @@ numbered message files, one file per message:
 000001-docs-terminology/
   0001-request.md   requester: summary, authorization, branch, head, checks
   0002-review.md    integrator: analysis, comments C1, C2, ..., recommendation
-  0003-decision.md  user's decision, recorded by the integrator
-  0004-reply.md     requester: answers by comment ID, new head if code changed
-  0005-review.md    integrator: follow-up comments and recommendation
-  0006-decision.md  user's decision, recorded before the merge
-  0007-cleanup.md   integrator: branches, worktrees, tags removed later
+  0003-response.md  requester: one stance on a changes-requested review
+  0004-decision.md  user: approved changes, recorded by the integrator
+  0005-reply.md     requester: resulting head, evidence and departures
+  0006-review.md    integrator: follow-up check and recommendation
+  0007-decision.md  user's decision, recorded before the merge
+  0008-cleanup.md   integrator: branches, worktrees, tags removed later
 ```
 
 A review never changes a code repository and only recommends. Merging,
@@ -45,8 +46,16 @@ Rules:
 - Each file starts with a front-matter header naming its kind, author role,
   session (the holder name from `/ptt-take`), date, and the head commit it
   refers to; a request also names the task it serves.
+- New requests include `review_flow: response`. A changes-requested review
+  takes one author response naming the review and head. One line suffices
+  for all agreed as reviewed. Otherwise give stances by ID, reasons for
+  disagreement, and any different intended change. The integrator asks
+  once about disputes, or offers the changes as reviewed. Decisions cite
+  the response number, or `response: none` when deciding early. Merge
+  recommendations go directly to decision. Unmarked requests retain
+  stance in conversation and the full brief after the decision.
 - Reviewer comments carry IDs (`C1`, `C2`, ...) continued across rounds,
-  each marked required or optional; replies answer every ID.
+  each marked required or optional; replies cite the decision and identify departures by ID.
 - A request changes state only when the integrator, after the user's
   decision, moves its directory between `open/`, `merged/`, and `closed/`.
   Numbers are never reused.
