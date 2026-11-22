@@ -925,6 +925,19 @@ def rename_line(name):
     return f"In Claude Code, {claude}; in Codex, {codex}"
 
 
+def take_offer(what, holder, tool):
+    """Start commands by tool label for the take offer."""
+    name = f"{project_code()}-{holder_code(holder)}"
+    lines = {}
+    if tool in ("any", "claude"):
+        prompt = f"/ptt-take {what}"
+        lines[TOOL_LABELS["claude"]] = f'claude -n {name} "{prompt}"'
+    if tool in ("any", "codex"):
+        prompt = f"$ptt-take {what}"
+        lines[TOOL_LABELS["codex"]] = f"codex '{prompt}'"
+    return lines
+
+
 def take_lines(what, holder, tool="any"):
     """Print ready-to-paste lines that start a session in the workspace root
     taking WHAT (`designer`, `integrator`, or a task as typed: `10`, `7.1`),
@@ -932,12 +945,9 @@ def take_lines(what, holder, tool="any"):
     session name without the hash, until take prints the full name and its
     /rename line; Codex cannot name a session at start, so its line only
     takes. A restricted task prints only its tool's line."""
-    name = f"{project_code()}-{holder_code(holder)}"
     print(f"to take it in a new session, in {REC.parent}:")
-    if tool in ("any", "claude"):
-        print(f'  Claude Code: claude -n {name} "/ptt-take {what}"')
-    if tool in ("any", "codex"):
-        print(f"  Codex: codex '$ptt-take {what}'")
+    for label, line in take_offer(what, holder, tool).items():
+        print(f"  {label}: {line}")
 
 
 def offer_task(number):
