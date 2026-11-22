@@ -86,6 +86,26 @@ the binding and prevents the earlier session from writing *(Proposed,
 G13, G16)*. A session never clears in the middle of a multi-round review or
 a design discussion only to save tokens: re-reading costs too.
 
+The user may also ask any holder's session, at any time, for a handover
+with `/ptt-handover` (`$ptt-handover` in Codex); the session's own offer
+stays as above. The skill first assesses, writing nothing: what was agreed
+but not recorded, what is unfinished (a review and its step, an open
+discussion and its options, uncommitted changes in the holder's
+worktrees), and the session's size from `ptt handover --check`. That
+command prints only the facts the tool's own files give, each with its
+source or `unknown`: in Claude Code the transcript, its size, and the
+context tokens of the last assistant message (the window has no
+documented source); in Codex the rollout file, its size, the latest
+context tokens and window and the share from them; in both, the number
+of compactions. The numbers are facts, not a verdict: there is no threshold,
+and a compaction is normal. The skill then asks one decision: hand over
+now, defer until a named step is done, or discuss further, recommending
+from the unfinished work alone. Only on the user's AtE does it record the
+agreed items, record the unfinished work in a section "Unfinished" of the
+status record, and run `ptt handover NAME`; it gives the lines `/clear`
+and `/ptt-resume NAME` to type. It never commits code, decides for the
+user, or clears.
+
 ## Session names (G21)
 
 `ptt take` and `ptt resume` give the session a name, record it in that

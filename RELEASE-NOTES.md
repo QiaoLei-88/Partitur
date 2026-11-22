@@ -15,6 +15,8 @@
 - A designer's inbox now lists done reports, leave requests and inactive
   holders under "waits on you" only for tasks the designer directly
   supervises. A sub-designer handles those items for its own tasks.
+- `/ptt-handover` advises whether clearing a session is safe, with its size facts
+  from `ptt handover --check`; it records and hands over only on AtE.
 
 ## v0.1 (2026-11-18)
 
