@@ -85,7 +85,8 @@ v0.N". A version is a tag `v0.N` or a commit.
 | start the design, or take it over | any free session | `/ptt-take designer` |
 | turn a discussion into a task | the designer | `/ptt-mktask`, then `/ptt-mktask release N` |
 | have a session work on a task | any free session | `/ptt-take N` (or the task's name), or in a new one the line `ptt ready` printed: `claude -n <name> "/ptt-take N"` |
-| know who a session is | any | `/ptt-whoami`; `/ptt-whoami all` for everyone |
+| know who a session is | any | `/ptt-whoami` |
+| see where work stands across the project and whose turn comes next | any | `/ptt-status` (Codex: `$ptt-status`), or `workspace/bin/ptt status` in a terminal; unseen items include the line to carry |
 | know what is new for a session and what waits on it | any holder | `/ptt-inbox` (with an active prompt hook, it also arrives with your next message) |
 | brief me on this session's work and what needs my decision | any holder | `/ptt-brief` |
 | send a note from your topic and gist | any | `/ptt-note <recipient>` (designer, integrator, or an open task's ID) |

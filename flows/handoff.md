@@ -147,6 +147,8 @@ the address a later cross-session message would use. Without a session ID
 nothing is bound, and no name is given. A session bound before names
 existed gets one by `ptt resume <its holder>` in that session.
 
+`ptt status` lists the next actor and any carry line for each step across
+the project. Reading it leaves every inbox marker in place.
 `ptt who` shows for each holder its session name and its unseen items:
 those its inbox would show as new, counted since its inbox last looked (or
 its take), with the time of the oldest, or `unseen none`. Seen means shown
