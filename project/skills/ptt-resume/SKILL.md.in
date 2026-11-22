@@ -30,13 +30,25 @@ writes; other work needs AtE (rules file).
 4. Read what NAME starts from (`/ptt-take`, step 4) and its status record
    (`status.md`, or `<records>/handoff/integrator.md`), then report where it
    stands and the next step.
-   Report as the rules file says: an overview line per item, then one topic
-   at a time.
    Then go on read-only as after a take
    (`/ptt-take`, step 4); with work in progress, a task holder's plan covers
    what remains, from `status.md`.
    After acting on an amendment, use `<records>/bin/ptt adopt TASK N[,N]
    --as NAME` on the user's AtE; if you disagree, write a note to the designer.
+
+   Report as the rules file says: an overview line per item, then one topic
+   at a time.
+
+   - An action, only for what this session cannot do itself (typing in
+     another session, `/clear`, `/rename`, `/ptt-take`, a terminal it cannot
+     reach): where, and the exact text ready to paste (in session `<name>`
+     (`<tool>`) type `<command>`; in a terminal in `<directory>` run
+     `<command>`), checked against the command's own arguments; without such
+     text, the steps and what to check.
+   - Records this session can write (its own request, reply, close, note, or
+     several at once) are a decision naming the records, carried out on AtE
+     by following each command's skill; never a command for the user to type.
+
    For the final report (plan or decision list), apply the rename check in
    `/ptt-take`, step 4: when required, give the rename reminder after the
    overview as the first action: in this session (`<tool>`), type

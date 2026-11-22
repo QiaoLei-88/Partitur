@@ -298,10 +298,14 @@ class Repo(unittest.TestCase):
               Then take up that topic alone: its goal in one line; where it
               stands; and the user's part, one of three:
               - None: say why, and who drives the work now.
-              - An action: where, and the exact text ready to paste (in session
-                `<name>` (`<tool>`) type `<command>`; in a terminal in
-                `<directory>` run `<command>`); without such text, the steps
-                and what to check. Do yourself what the tools let you.
+              - An action, only for what this session cannot do itself (typing in another
+                session, `/clear`, `/rename`, `/ptt-take`, a terminal it cannot reach):
+                where, and the exact text ready to paste (in session `<name>` (`<tool>`) type
+                `<command>`; in a terminal in `<directory>` run `<command>`), checked against
+                the command's own arguments; without such text, the steps and what to check.
+              - Records this session can write (its own request, reply, close, note, or
+                several at once) are a decision naming the records, carried out on AtE by
+                following each command's skill; never a command for the user to type.
               - A decision: first its conflict, two sides (X against Y), wording
                 or behaviour, apart from the background; then the options that
                 resolve it, each with its cost and gain, as its own decision
@@ -312,6 +316,10 @@ class Repo(unittest.TestCase):
               no pronoun without a clear antecedent.
         """.split())
         self.assertIn(expected + " - When the user must decide,", rules)
+        action = expected[expected.index("- An action,"):expected.index(" - A decision:")]
+        for name in ("ptt-take", "ptt-resume"):
+            skill = ROOT / "project/skills" / name / "SKILL.md.in"
+            self.assertIn(action, " ".join(skill.read_text().split()), name)
         for name in ("ptt-take", "ptt-resume", "ptt-inbox"):
             text = " ".join((ROOT / "project/skills" / name / "SKILL.md.in").read_text().split())
             self.assertIn("Report as the rules file says: an overview line per item, "

@@ -32,8 +32,7 @@ takes, approves recording it (an AtE does not); the work itself needs AtE
    the name is recorded, so never invent or change it.
 4. Read what you start from, then report what you hold, your supervisor,
    the next step, and every `note:` the tool printed.
-   Report as the rules file says: an overview line per item, then one topic
-   at a time.
+
    - integrator: `<records>/handoff/integrator.md`, `<records>/bin/pr list`;
    - a task (also `designer`): `<records>/bin/ptt show <N>` (charter,
      amendments, previous holder's `status.md`), then `<records>/bin/ptt
@@ -42,6 +41,19 @@ takes, approves recording it (an AtE does not); the work itself needs AtE
      holder makes the top-level tasks.
      After acting on an amendment, use `<records>/bin/ptt adopt TASK N[,N]
      --as NAME` on the user's AtE; if you disagree, write a note to the designer.
+
+   Report as the rules file says: an overview line per item, then one topic
+   at a time.
+
+   - An action, only for what this session cannot do itself (typing in
+     another session, `/clear`, `/rename`, `/ptt-take`, a terminal it cannot
+     reach): where, and the exact text ready to paste (in session `<name>`
+     (`<tool>`) type `<command>`; in a terminal in `<directory>` run
+     `<command>`), checked against the command's own arguments; without such
+     text, the steps and what to check.
+   - Records this session can write (its own request, reply, close, note, or
+     several at once) are a decision naming the records, carried out on AtE
+     by following each command's skill; never a command for the user to type.
 
    Then go on by yourself, read-only (rules file): writing files, making
    worktrees, and runs that create run records wait for AtE.
