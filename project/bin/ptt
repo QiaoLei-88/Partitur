@@ -471,12 +471,16 @@ def nudge_targets(commit):
     return list(dict.fromkeys(out))
 
 
+TOOL_LABELS = {"claude": "Claude Code", "codex": "Codex", "unknown": "unknown tool"}
+INBOX_COMMANDS = {"claude": "/ptt-inbox", "codex": "$ptt-inbox"}
+
+
 def session_tool(sid):
     """Infer a recorded session's tool; unfamiliar IDs stay unknown."""
     # shortcut: UUID versions identify today's tools; revise if their ID formats change.
     if sid and UUID.fullmatch(sid.lower()):
-        return {"4": "Claude Code", "7": "Codex"}.get(sid[14], "unknown tool")
-    return "unknown tool"
+        return {"4": "claude", "7": "codex"}.get(sid[14], "unknown")
+    return "unknown"
 
 
 def queue_codex(sid, text):
@@ -497,6 +501,12 @@ def queue_codex(sid, text):
     return True
 
 
+def carry_line(name, session, tool):
+    address = f"session {session}" if session else f"holder {name} (no session name)"
+    command = INBOX_COMMANDS.get(tool, "/ptt-inbox (Claude Code) or $ptt-inbox (Codex)")
+    return f"in {address} ({TOOL_LABELS.get(tool, tool)}) type {command}"
+
+
 def announce_nudges(commit):
     """Queue Codex notices or print automatic/manual inbox notices.
     A failure here never undoes the commit."""
@@ -513,18 +523,15 @@ def announce_nudges(commit):
     for name, session, sid in targets:
         tool = session_tool(sid)
         text = f"new in your inbox (records {commit}); run `{inbox} inbox {name}`"
-        if sender == "Claude Code" and session and tool == "Claude Code":
-            print(f"nudge: {session} ({tool}): {text}", file=sys.stderr)
+        if sender == "claude" and session and tool == "claude":
+            print(f"nudge: {session} ({TOOL_LABELS[tool]}): {text}", file=sys.stderr)
             nudged = True
             continue
-        if sender == "Codex" and tool == "Codex" and queue_codex(sid, text):
+        if sender == "codex" and tool == "codex" and queue_codex(sid, text):
             print(f"queued: {session or name} (Codex): accepted into queue; delivery unconfirmed",
                   file=sys.stderr)
             continue
-        address = f"session {session}" if session else f"holder {name} (no session name)"
-        command = {"Claude Code": "/ptt-inbox", "Codex": "$ptt-inbox"}.get(
-            tool, "/ptt-inbox (Claude Code) or $ptt-inbox (Codex)")
-        print(f"carry: in {address} ({tool}) type {command}", file=sys.stderr)
+        print("carry: " + carry_line(name, session, tool), file=sys.stderr)
     if nudged:
         print("nudges: in Claude Code, for each session above that ListAgents lists, subscribe "
               "with SendMessage notify_when_idle (no message); on its idle notice, if `ptt nudges` "
