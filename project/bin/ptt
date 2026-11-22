@@ -1717,24 +1717,25 @@ def cmd_whoami(a):
     if not held:
         print(f"{a.name} holds nothing; take a role or task with `ptt take`")
         return
+    identity = holder_identity(held)
     if held[0] == "role":
-        print(f"{a.name}: {held[1]}; supervisor: the user")
+        print(f"{a.name}: {identity['role']}; supervisor: the user")
     else:
         i = held[1]
-        sup = supervisor(i["number"])
-        print(f"{a.name}: {i['kind']} task {tid(i['number'])}-{i['slug']}, level "
-              f"{level(i['number'])}, generation {i['takes']}; supervisor "
-              + (sup or "vacant (the user acts until it is taken)"))
+        sup = identity["supervisor"]
+        if sup == "user" and i["number"] != ROOT:
+            sup = "vacant (the user acts until it is taken)"
+        print(f"{a.name}: {identity['kind']} task {identity['task']}-{identity['slug']}, level "
+              f"{identity['level']}, generation {i['takes']}; supervisor {sup}")
         print(f"charter: {(i['dir'] / 'charter.md').relative_to(REC.parent)}")
-    _, d, sessions = [h for h in holdings() if h[0] == a.name][0]
     sid = session_id()
-    if sessions[-1]:
-        print("session: " + ("this one" if sessions[-1] == sid else
+    if identity["session_id"]:
+        print("session: " + ("this one" if identity["session_id"] == sid else
                              f"another one; continue here with `ptt resume {a.name}`"))
-    name = session_name_of(d)
+    name = identity["session_name"]
     if name:
         print(f"session name: {name}")
-        if sessions[-1] == sid:
+        if identity["session_id"] == sid:
             print(rename_line(name))
 
 
@@ -1976,6 +1977,22 @@ def inbox_moved(quiet):
             flag.write_text(commit + "\n")
             return True
     return False
+
+
+def holder_identity(held):
+    task = held[1] if held[0] == "task" else None
+    if task:
+        number = task["number"]
+        d, sid = task["dir"], task["sessions"][-1]
+        role = "designer" if number == ROOT else None
+    else:
+        role = held[1]
+        d, sid = ROLES / role, role_info(role)[2][-1]
+    return dict(role=role, task=tid(number) if task else None,
+                kind=task["kind"] if task else role, slug=task["slug"] if task else role,
+                level=level(number) if task else 0,
+                supervisor=(supervisor(number) or "user") if task else "user",
+                session_id=sid, session_name=session_name_of(d))
 
 
 def cmd_inbox(a):
