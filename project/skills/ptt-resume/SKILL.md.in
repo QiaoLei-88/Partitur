@@ -49,10 +49,12 @@ writes; other work needs AtE (rules file).
      several at once) are a decision naming the records, carried out on AtE
      by following each command's skill; never a command for the user to type.
 
-   For the final report (plan or decision list), apply the rename check in
-   `/ptt-take`, step 4: when required, give the rename reminder after the
-   overview as the first action: in this session (`<tool>`), type
-   `/rename <name>`, using the recorded session name, then the business items.
+   After a take or resume, while the session does not carry its recorded name,
+   the report's closing list of the user's actions starts with the rename line
+   (in this session (`<tool>`) type `/rename <name>`); a labelled decision
+   message still ends with its `ALL1 AtE` line. Claude Code checks its name
+   with `ListAgents` before each report and repeats the item until it matches;
+   Codex, which cannot check, gives it once.
 
 In Claude Code, `/clear` starts a fresh session ID: use `/ptt-resume NAME`
 to continue the holder and reload its handover.

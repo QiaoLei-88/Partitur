@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A pending session rename comes first in the report's closing actions.
 - Reports ask for a decision on records the session can write.
 - Run `ptt status` for the next actor on each open item, or `ptt status --json`
   for format 1, including tool identifiers, launch arguments and inbox commands.

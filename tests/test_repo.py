@@ -139,25 +139,21 @@ class Repo(unittest.TestCase):
         self.assertIn("Then go on read-only as after a take", resume)
         self.assertIn("what remains, from `status.md`", resume)
 
-    def test_take_and_resume_repeat_rename_in_the_final_report(self):
-        """T0021 amendment 0003: keep the reminder, after the overview."""
-        def text(name):
-            return " ".join((ROOT / "project/skills" / name / "SKILL.md.in").read_text().split())
-        take = text("ptt-take")
-        resume = text("ptt-resume")
-        for wording in (take, resume):
-            for phrase in ("final report (plan or decision list)", "`/rename <name>`",
-                           "recorded session name", "the business items",
-                           "first action: in this session (`<tool>`)"):
-                self.assertIn(phrase, wording)
-        for phrase in ('`ListAgents` ("This session is ...")',
-                       "omit the reminder when they match",
-                       "In Codex the current name cannot be read, so always list the reminder after the overview",
-                       "Introduce any decision options with their own question line"):
-            self.assertIn(phrase, take)
-        self.assertIn("After the overview in the final report", take)
-        self.assertIn("apply the rename check in `/ptt-take`, step 4", resume)
-        self.assertIn("give the rename reminder after the overview", resume)
+    def test_rename_leads_the_closing_actions_until_the_name_matches(self):
+        expected = " ".join("""
+            After a take or resume, while the session does not carry its recorded name,
+            the report's closing list of the user's actions starts with the rename line
+            (in this session (`<tool>`) type `/rename <name>`); a labelled decision
+            message still ends with its `ALL1 AtE` line. Claude Code checks its name
+            with `ListAgents` before each report and repeats the item until it matches;
+            Codex, which cannot check, gives it once.
+        """.split())
+        paths = ["templates/rules.md", "project/skills/ptt-take/SKILL.md.in",
+                 "project/skills/ptt-resume/SKILL.md.in"]
+        for path in paths:
+            self.assertIn(expected, " ".join((ROOT / path).read_text().split()), path)
+        self.assertIn("Introduce any decision options with their own question line",
+                      (ROOT / paths[1]).read_text())
 
     def test_rules_name_commands_in_the_sessions_tool(self):
         rules = " ".join((ROOT / "templates" / "rules.md").read_text().split())
