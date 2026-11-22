@@ -107,7 +107,7 @@ def summarize(state, d):
             "repo": first.get("repo", "?"), "task": first.get("task", "-") or "-"}
     for p in msgs[1:]:
         fm = front_matter(p)
-        if fm.get("author") == "requester":
+        if fm.get("author") == "requester" and fm.get("kind") != "response":
             for key in ("base", "head"):
                 if fm.get(key):
                     info[key] = fm[key]
@@ -117,6 +117,13 @@ def summarize(state, d):
     actor = step = None
     if state != "open":
         status = state
+    elif first.get("review_flow") == "response" and kind in ("review", "response"):
+        if kind == "review" and last.get("recommendation") == "changes-requested":
+            status = "waiting for the author's response"
+            actor = "requester"
+        else:
+            status = "waiting for decision"
+            actor = "user"
     elif kind == "review":
         status = "waiting for decision"
         step = "waits on the author's stance, then on the user"

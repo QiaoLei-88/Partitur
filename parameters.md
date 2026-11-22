@@ -47,7 +47,7 @@ Changing one of these means changing the tools or skills that use it.
 | Holder names | `designer-g<N>` (holders of `T0000`), `integrator-<N>`, `<kind>-<task ID>` (`track-T0007.1`), then `-2`, `-3` for later holders | G2 |
 | Stale holder | no record for 7 days, listed for the supervisor | G6 |
 | Request directories | `<records>/pr/{open,merged,closed}/NNNNNN-short-name/`, six-digit numbers | C1, C3a |
-| Message files | `MMMM-<kind>.md`, four digits; kinds request, review, decision, reply, cleanup | C1 |
+| Message files | `MMMM-<kind>.md`, four digits; kinds request, review, response, decision, reply, cleanup | C1 |
 | Worktrees | `worktrees/<topic>` in the workspace root; a task's: `worktrees/<task slug>` | F2 |
 | Run records | `test-runs/<UTC yyyymmddTHHMMSSZ>-<7-char sha>/` in the workspace root | E1, E7 |
 | Recovery tags | `recovery/<reason>/<branch, / as ->`, then `-2`, `-3` | C8 |
@@ -71,7 +71,7 @@ does not identify a tool.
 | Field | Contents |
 | --- | --- |
 | `format`, `nudges` | Integer `1`; boolean project-wide nudge setting. |
-| `rows[]` | `item` (short label), `step` (what happens next), `actor` (holder name, user, vacant role/task or unknown). User rows precede rows grouped by actor. `seen` is false for an event new to that actor's inbox, true for a known inbox event outside its unread items, null for a user, unbound actor, or step without an inbox event. `carry` gives the exact manual line when unseen, otherwise null. For an unseen item, `carry_command` has the target `tool` and ready-to-paste `text` (for example `$ptt-inbox` for `codex`). An unknown tool has null text and a manual fallback in `carry`. For other rows `carry_command` is null. The author's stance stays in conversation: reading a review does not complete that step. |
+| `rows[]` | `item` (short label), `step` (what happens next), `actor` (holder name, user, vacant role/task or unknown). User rows precede rows grouped by actor. `seen` is false for an event new to that actor's inbox, true for a known inbox event outside its unread items, null for a user, unbound actor, or step without an inbox event. `carry` gives the exact manual line when unseen, otherwise null. For an unseen item, `carry_command` has the target `tool` and ready-to-paste `text` (for example `$ptt-inbox` for `codex`). An unknown tool has null text and a manual fallback in `carry`. For other rows `carry_command` is null. On a request marked `review_flow: response`, a changes-requested review waits on its author until the response is recorded or the user decides early. A response waits on the user. Unmarked requests retain the author's stance in conversation. |
 | `holders[]` | Live `name`, `role` and/or `task` (null when inapplicable), `kind`, `slug`, numeric `level`, `supervisor`, `session_id`, `session_name` (nullable), inferred `tool` identifier, and integer `unseen` count. |
 | `ended[]` | Ending events today and the preceding six local calendar dates, with `holder`, `date` (YYYY-MM-DD), `end` (closed, left, freed, cancelled), last live `session_name` and recorded `ended_session_name` (nullable). |
 | `tasks[]` | All tasks with canonical `id`, `slug`, `state`, current `holder` (nullable), and ID lists `depends` and `blocked_by`. |

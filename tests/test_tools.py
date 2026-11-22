@@ -114,7 +114,7 @@ class Workspace(unittest.TestCase):
         h3 = self.branch_commit("docs/three")
         self.request("open", "000001", "docs/one", h1)
         self.request("open", "000002", "docs/two", h2,
-                     dict(kind="review", author="reviewer", head=h2))
+                     dict(kind="review", author="reviewer", head=h2, recommendation="changes-requested"))
         self.request("open", "000003", "docs/three", h3,
                      dict(kind="review", author="reviewer", head=h3),
                      dict(kind="decision", author="user", head=h3,

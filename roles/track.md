@@ -31,7 +31,7 @@ probes, records findings. Does not decide design (B3).
 
 Takes its task (`/ptt-take N`) and starts from the charter, amendments, and
 any earlier holder's `status.md`. Learns of amendments, reviews of its
-requests (answered with `/ptt-pr-draft-reply`, then `/ptt-pr-reply`), and
+requests (answered under the review timing in the project rules), and
 decisions through `/ptt-inbox` (G17). Reports acceptance met with
 `/ptt-done`; the supervisor closes the task, and the inbox says so. After
 `/clear`, the user continues it with `/ptt-resume <name>` (G13, G16). Leaves

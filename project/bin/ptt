@@ -1578,7 +1578,7 @@ def cmd_record(a):
         need(not moved, f"{p.relative_to(REC)}: {number} is now {moved[0].relative_to(REC)} "
              "(moved by a decision); write there instead, and remove this stray copy" if moved
              else "")
-    check_notes(paths)
+    check_record_paths(paths)
     if not record(a.message, add=paths):
         print("nothing to record")
     if new_requests and not role_state("integrator")[0]:
@@ -1602,10 +1602,51 @@ def note_recipient(path):
     return normalize(m.group(1)) if m else to
 
 
-def check_notes(paths):
-    """Refuse to record a note under `paths`, added or changed, whose front
-    matter names no role or open task: such a note would reach nobody, or
-    the designer unmarked (D3). Deleting a note is never refused."""
+def check_review_messages(directory, changes):
+    """Check this write against the recorded round while holding the records lock."""
+    recorded = {Path(f).name for f in git("ls-tree", "-r", "--name-only", "HEAD", "--",
+                                           str(directory)).stdout.splitlines()}
+
+    def read(name):
+        if name in changes:
+            return front_matter(REC / directory / name)
+        return parse_front_matter(git("show", f"HEAD:{directory}/{name}").stdout)
+
+    messages = sorted(name for name in recorded | changes if EVENT.fullmatch(name))
+    if "0001-request.md" not in messages:
+        return
+    request, _ = read("0001-request.md")
+    if request.get("review_flow") != "response":
+        return
+    last_number = max((name[:4] for name in recorded if EVENT.fullmatch(name)), default="0000")
+    for index, name in enumerate(messages):
+        if name not in changes or not name.endswith(("-response.md", "-decision.md")):
+            continue
+        fields, body = read(name)
+        previous = messages[index - 1]
+        prior, _ = read(previous)
+        need(name[:4] > last_number and name[:4] > previous[:4]
+             and (index + 1 == len(messages) or messages[index + 1][:4] != name[:4]),
+             f"{name}: message number already recorded or taken; reread the request")
+        if name.endswith("-response.md"):
+            need(prior.get("kind") == "review" and prior.get("recommendation") == "changes-requested",
+                 f"{name}: only an unanswered changes-requested review takes a response")
+            need(fields.get("kind") == "response" and fields.get("review") == previous[:4]
+                 and prior.get("head") and fields.get("head") == prior["head"],
+                 f"{name}: name the current review number and reviewed head")
+            writer = request.get("session")
+            need(writer and fields.get("author") == "requester" and fields.get("session") == writer
+                 and ACTOR == writer and body,
+                 f"{name}: the request author must give a stance")
+        elif prior.get("kind") == "response":
+            need(fields.get("response") == previous[:4], f"{name}: cite response {previous[:4]}")
+        elif prior.get("kind") == "review" and prior.get("recommendation") == "changes-requested":
+            need(fields.get("response") == "none",
+                 f"{name}: say `response: none` when deciding without the author's response")
+
+
+def check_record_paths(paths):
+    """Validate changed request messages and note recipients before recording."""
     rel = [str(p.relative_to(REC)) for p in paths]
     entries = iter(git("status", "-z", "--porcelain", "--untracked-files=all", "--",
                        *rel).stdout.split("\0"))
@@ -1614,6 +1655,14 @@ def check_notes(paths):
         files.append(e[3:])
         if e[:1] in ("R", "C"):
             next(entries, None)               # a rename's source path
+    requests = {}
+    for f in files:
+        path = Path(f)
+        if len(path.parts) == 4 and path.parts[:2] == ("pr", "open") and (REC / path).is_file():
+            requests.setdefault(path.parent, set()).add(path.name)
+    for directory, changes in requests.items():
+        if any(name.endswith(("-response.md", "-decision.md")) for name in changes):
+            check_review_messages(directory, changes)
     places = {t[1]: t[0] for t in all_tasks()}
     known = {n for n, place in places.items() if place == "open"} | {"integrator"}
     for f in sorted(set(files)):
@@ -1875,6 +1924,9 @@ def news(name, held, base, commits=None, items=None):
             kind = fm.get("kind", f.split("-", 1)[1].removesuffix(".md"))
             if requester == name and writer != name:
                 out.append(f"request {d[:6]}: new {kind} {f[:4]} ({sha(area, d, f)})")
+            elif held == ("role", "integrator") and writer != name and kind == "response":
+                out.append(f"request {d[:6]}: new response {f[:4]}, waiting for decision "
+                           f"({sha(area, d, f)})")
             elif held == ("role", "integrator") and writer != name and kind in ("request", "reply"):
                 out.append(f"request {d[:6]}: new {kind} {f[:4]}, waiting for review "
                            f"({sha(area, d, f)})")

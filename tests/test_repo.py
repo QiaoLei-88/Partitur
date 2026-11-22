@@ -406,70 +406,58 @@ class Repo(unittest.TestCase):
         self.assertNotIn("`reply [N]`", text("ptt-pr-submit"))
         self.assertIn("Write nothing", text("ptt-pr-draft-reply"))
         self.assertIn("/ptt-pr-reply", text("ptt-pr-draft-reply"))
-        self.assertIn("No draft for request NNNNNN in this conversation", text("ptt-pr-reply"))
+        self.assertIn("Without one, ask the user to decide: draft first", text("ptt-pr-reply"))
         self.assertIn("kind: reply", text("ptt-pr-reply"))
 
-    def test_review_reply_brief_follows_the_decision_and_keeps_details_on_request(self):
+    def test_review_response_and_legacy_timing_in_the_skills(self):
         def text(*parts):
             return " ".join(ROOT.joinpath(*parts).read_text().split())
         rules = text("templates", "rules.md")
-        expected = " ".join("""
-            Review timing: a review reaches the author before the user's
-            decision. Before that decision, the author states agreement or
-            disagreement per comment, one line each, with reasons for
-            disagreement; no change plan or execution question. After a
-            decision requesting changes, `ptt-pr-draft-reply` briefs the plan;
-            `ptt-pr-reply` carries out the approved plan and records its results.
-        """.split())
-        self.assertIn(expected, rules)
+        self.assertIn("one recorded `response` before the user decides", rules)
+        self.assertIn("A merge recommendation needs no response", rules)
+        self.assertIn("For a request without the marker, use the earlier timing", rules)
         draft = text("project", "skills", "ptt-pr-draft-reply", "SKILL.md.in")
-        expected_brief = " ".join("""
-            2. Brief the user on the plan, one line per item: per comment ID,
-            agree or disagree and the approach (with the reason when
-            disagreeing); the commit design after the change, one line per
-            resulting commit, saying which existing commits are folded into,
-            split, or added, and whether history is rewritten (recovery tag);
-            the verification planned and what is Unknown. No diffs and no reply
-            text unless the user asks; `ptt-pr-reply` writes the reply from the
-            agreed plan and its results.
-        """.split())
-        self.assertIn(expected_brief, draft)
-        reply = text("project", "skills", "ptt-pr-reply", "SKILL.md.in")
-        for wording in (draft, reply):
-            self.assertIn("before the current review has a decision", wording)
-            self.assertIn("without a change plan or execution question", wording)
-            self.assertIn("Continue only after a decision requesting changes", wording)
-            self.assertIn("even if the request has not yet moved", wording)
-            self.assertNotIn("{fill:", wording)
-            self.assertNotIn("A decided request takes no", wording)
+        self.assertIn("Brief only the departures", draft)
+        self.assertIn("before the decision, give the author's stance per comment", draft)
+        self.assertIn("After a changes-requested decision, brief the plan per ID", draft)
         self.assertIn("Write nothing: no file, no commit, no recorded message", draft)
-        self.assertNotIn("without waiting for a decision", reply)
-        self.assertIn("Write the reply from the agreed plan and its actual results", reply)
-        self.assertIn("Report only the resulting commits, the verification, and any departure", reply)
+        self.assertIn("folds, splits, additions, recovery tag", draft)
+        reply = text("project", "skills", "ptt-pr-reply", "SKILL.md.in")
+        for phrase in ("kind: response", "review: RRRR", "Agree with all changes as reviewed.",
+                       "never send a second response"):
+            self.assertIn(phrase, reply)
+        self.assertIn("**Legacy request**", reply)
+        self.assertIn("Report only departures from the approved changes", reply)
         self.assertIn("## Resulting commits", reply)
         self.assertIn("## Departures from the plan", reply)
+        for wording in (draft, reply):
+            self.assertIn("even if the request has not yet moved", wording)
+            self.assertNotIn("{fill:", wording)
         inbox = text("project", "skills", "ptt-inbox", "SKILL.md.in")
-        self.assertIn("before the decision, stance only", inbox)
-        self.assertIn("after changes are requested, `/ptt-pr-draft-reply`", inbox)
-        self.assertIn("without a recorded reply", inbox)
-        self.assertNotIn("Replies and updates may come at any time", text("flows", "requests.md"))
-        self.assertNotIn("plan and reply text", text("README.md"))
-        self.assertNotIn("修改计划和回复全文", text("README.zh-CN.md"))
+        self.assertIn("review nudge authorizes one recorded response", inbox)
+        self.assertIn("On a legacy request the stance stays in conversation", inbox)
+        review = text("project", "skills", "ptt-pr-review", "SKILL.md.in")
+        self.assertIn("Changes as in review R (the author agrees; recommended)", review)
+        self.assertIn("No rebuttal review", review)
+        self.assertIn("response: <number considered, or none", review)
+        self.assertIn("review_flow: response", text("project", "skills", "ptt-pr-submit", "SKILL.md.in"))
 
     def test_user_docs_describe_the_same_review_reply_sequence(self):
         cases = {
-            "README.md": ("stance before the decision", "after changes are requested",
-                          "details on request"),
-            "README.zh-CN.md": ("决定前逐条表态", "决定要求修改后", "细节可按需查看"),
-            "GETTING-STARTED.md": ("Before you decide", "After your decision requests changes",
-                                   "proposed diff or reply text"),
-            "GETTING-STARTED.zh-CN.md": ("你决定前", "决定要求修改后", "拟议差异或回复文字"),
+            "README.md": ("record one `response`", "one decision", "only for departures"),
+            "README.zh-CN.md": ("作者记录一次表态", "作一次决定", "只有决定偏离先前表态的部分"),
+            "GETTING-STARTED.md": ("records a one-line response", "After your decision requests changes",
+                                   "departures from its response"),
+            "GETTING-STARTED.zh-CN.md": ("用一行记录表态", "你决定要求修改后", "只有决定偏离先前表态的部分"),
         }
         for name, phrases in cases.items():
             wording = " ".join((ROOT / name).read_text().split())
             for phrase in phrases:
                 self.assertIn(phrase, wording, name)
             self.assertLess(wording.index(phrases[0]), wording.index(phrases[1]), name)
+            if name.endswith(".zh-CN.md"):
+                self.assertIn("review_flow: response", wording)
+                self.assertLess(wording.index(phrases[-1]), wording.index("旧请求"), name)
 
     def test_reviews_and_done_reports_keep_evidence_separate(self):
         def text(*parts):

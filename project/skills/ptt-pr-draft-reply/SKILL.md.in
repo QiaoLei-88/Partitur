@@ -1,6 +1,6 @@
 ---
 name: ptt-pr-draft-reply
-description: "Brief the plan for answering a review of this branch's local request after the user's decision: approach per comment, resulting commits, and verification. Details on request. Writes nothing; /ptt-pr-reply carries it out and records the reply. Argument: none or the request number N."
+description: "Brief only changes that depart from the author's response, or brief the full plan for a legacy request. Writes nothing. Argument: none or request number N."
 disable-model-invocation: true
 ---
 
@@ -22,20 +22,21 @@ closed, report its state and decision and stop. A merged, rejected, or
 withdrawn request takes no draft or reply; a pending draft of it lapses.
 A follow-up is a new request (`/ptt-pr-submit`).
 
-1. Read `<records>/bin/pr show N`, the latest review and its decision, and
-   the code on the branch. Follow the rules file's review timing: before
-   the current review has a decision, give only the author's stance per
-   comment and stop, without a change plan or execution question. A merge,
-   reject, or withdraw decision ends the draft even if the request has
-   not yet moved. Continue only after a decision requesting changes.
-2. Brief the user on the plan, one line per item: per comment ID,
-   agree or disagree and the approach (with the reason when
-   disagreeing); the commit design after the change, one line per
-   resulting commit, saying which existing commits are folded into,
-   split, or added, and whether history is rewritten (recovery tag);
-   the verification planned and what is Unknown. No diffs and no reply
-   text unless the user asks; `ptt-pr-reply` writes the reply from the
-   agreed plan and its results.
-3. Write nothing: no file, no commit, no recorded message. End with: "To
-   carry out this plan, run `/ptt-pr-reply NNNNNN`; say first what to
-   change, if anything."
+1. Read `<records>/bin/pr show N`, the reviewed code and the decision for
+   the latest round. Stop on merge, reject or withdrawal even if the
+   request has not yet moved. Before the decision, a changes-requested
+   review of a marked request takes a response under `/ptt-pr-reply`;
+   this draft command does not record it.
+2. For `review_flow: response`, compare the decision with the response.
+   When they agree, the decision already authorizes the changes and reply.
+   Brief only the departures: the affected IDs, changed approach, commits
+   and verification. With no response, brief only choices left open by
+   the decision. Ask for AtE on those departures and the resulting reply.
+3. Legacy request (no marker): before the decision, give the author's
+   stance per comment and reasons for disagreement, then stop. After a
+   changes-requested decision, brief the plan per ID, resulting commits
+   (folds, splits, additions, recovery tag), verification and Unknowns.
+   Offer a decision naming the work and reply. Give diffs and reply text
+   only on request.
+
+Write nothing: no file, no commit, no recorded message.
