@@ -13,7 +13,10 @@ import subprocess
 import tempfile
 import time
 import unittest
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent.parent
@@ -487,7 +490,13 @@ else:
                 self.assertIn(error, self.refused("record", "-m", name, str(path), session=writer))
                 path.unlink()
             else:
-                self.ptt("record", "-m", name, str(path), session=writer)
+                day = name[2:4]
+                env = dict(os.environ, GIT_COMMITTER_DATE=f"2020-05-{day}T03:00:00+0300")
+                self.ptt("record", "-m", name, str(path), session=writer, env=env)
+                state = json.loads(self.ptt("status", "--json").stdout)
+                row, = (r for r in state["rows"] if r["item"] == "PR 1")
+                self.assertEqual(row["since"], f"2020-05-{day}T00:00:00Z")
+                self.assertEqual(state["requests"][0]["since"], row["since"])
 
         def step():
             return run(str(self.rec / "bin/pr"), "list").stdout
@@ -1111,6 +1120,88 @@ else:
             message(f"{n:04d}-decision.md", f"author: user\nrecorded_by: {integ}\ndecision: {decision}", "I")
             self.status_row(item, f"decided {decision}, not applied", integ, True)
 
+    def test_status_times_each_wait_from_its_record(self):
+        cmd = runpy.run_path(str(self.rec / "bin/ptt"))["cmd_status"]
+
+        def status(as_json):
+            output = StringIO()
+            with patch("time.time", return_value=1578132000), redirect_stdout(output):
+                cmd(SimpleNamespace(json=as_json))  # 2020-01-04 10:00 UTC
+            return output.getvalue()
+
+        def since(item):
+            return next(r["since"] for r in json.loads(status(True))["rows"] if r["item"] == item)
+
+        def at(stamp):
+            return patch.dict(os.environ, GIT_COMMITTER_DATE=stamp)
+
+        self.assertIsNone(since("T0"))
+        self.assertIn("T0: ready to take (design) (no inbox mark for this step)\n", status(False))
+        with at("2020-01-01T09:00:00Z"):
+            designer = self.designer()
+            task = self.task("probe", designer)
+        with at("2020-01-04T08:00:00Z"):
+            note = self.rec / "handoff/notes/probe.md"
+            note.parent.mkdir(parents=True)
+            note.write_text("---\nto: designer\n---\n")
+            self.ptt("record", "-m", "note", str(note))
+        self.assertEqual(since("T1"), "2020-01-01T09:00:00Z")
+        self.assertEqual(since("note probe.md"), "2020-01-04T08:00:00Z")
+        text = status(False)
+        self.assertIn("T1: ready to take (probe) (no inbox mark for this step) for 3d\n", text)
+        self.assertIn("note probe.md: read the note (unseen) for 2h\n", text)
+
+        with at("2019-12-01T00:00:00Z"):
+            worker = self.ptt("take", task).stdout.strip()
+        self.assertIsNone(since("T1 holder inactive"))
+        with at("2020-01-04T09:05:00Z"):
+            self.ptt("amend", task, "--as", designer, "--text", "more")
+        with at("2020-01-04T09:25:00Z"):
+            self.ptt("done", task, "--as", worker)
+        self.assertEqual(since("T1 amendment 3"), "2020-01-04T09:05:00Z")
+        self.assertEqual(since("T1 done report"), "2020-01-04T09:25:00Z")
+        self.ptt("reopen", task, "--as", designer, "--reason", "missing result")
+        with at("2020-01-04T09:40:00Z"):
+            self.ptt("leave", worker)
+        self.assertEqual(since("T1 leave request"), "2020-01-04T09:40:00Z")
+        with at("2020-01-04T09:59:00Z"):
+            self.ptt("approve-leave", task, "--as", designer)
+        self.assertEqual(since("T1"), "2020-01-04T09:59:00Z")
+        self.assertIn("T1: ready to take (probe) (no inbox mark for this step) for 1m\n", status(False))
+        request = self.rec / "pr/open/000001-probe"
+        request.mkdir(parents=True)
+        (request / "0001-request.md").write_text("---\nkind: request\n---\n")
+        self.assertIsNone(since("PR 1"))
+        self.assertIsNone(json.loads(status(True))["requests"][0]["since"])
+
+    def test_ready_since_follows_actual_dependency_transitions(self):
+        designer = self.designer()
+        first = self.task("first", designer)
+        second = self.task("second", designer)
+        third = self.task("third", designer)
+        task = self.task("waiting", designer, depends=f"{first},{second}")
+
+        def ready_rows():
+            state = json.loads(self.ptt("status", "--json").stdout)
+            return {r["item"]: r["since"] for r in state["rows"] if r["step"].startswith("ready to take")}
+
+        def amend(deps, stamp):
+            self.ptt("amend", task, "--as", designer, "--text", "dependencies", "--depends", deps,
+                     env=dict(os.environ, GIT_COMMITTER_DATE=stamp))
+
+        for dependency, stamp in ((first, "2020-02-08T12:00:00Z"), (second, "2020-02-07T12:00:00Z")):
+            self.assertNotIn("T4", ready_rows())
+            worker = self.ptt("take", dependency).stdout.strip()
+            self.ptt("done", dependency, "--as", worker)
+            self.ptt("close", dependency, "--as", designer, env=dict(os.environ, GIT_COMMITTER_DATE=stamp))
+        self.assertEqual(ready_rows()["T4"], "2020-02-07T12:00:00Z")
+        amend(first, "2020-02-09T12:00:00Z")
+        self.assertEqual(ready_rows()["T4"], "2020-02-07T12:00:00Z")
+        amend(third, "2020-02-10T12:00:00Z")
+        self.assertNotIn("T4", ready_rows())
+        amend("", "2020-02-11T12:00:00Z")
+        self.assertEqual(ready_rows()["T4"], "2020-02-11T12:00:00Z")
+
     def test_status_launch_arguments_work_with_a_configured_executable(self):
         (self.rec / "project-code").write_text("prtr\n")
         d = self.designer()
@@ -1215,10 +1306,12 @@ else:
             for n, kind, item in ((2, "leave-request", "leave request"), (3, "done", "done report")):
                 path = directory / f"{n:04d}-{kind}.md"
                 path.write_text(f"---\nby: {name}\nevent: {kind}\ndate: {date.today()}\n---\n")
-                self.ptt("record", "-m", kind, str(path))
+                stamp = f"2020-02-0{n}T12:00:00Z"
+                self.ptt("record", "-m", kind, str(path), env=dict(os.environ, GIT_COMMITTER_DATE=stamp))
                 step = f"{name} " + ("asks to leave" if n == 2 else "reports done")
-                self.status_row(f"{label} {item}", step if label == "T0" else
-                                "awaiting supervisor decision", "user", None)
+                row = self.status_row(f"{label} {item}", step if label == "T0" else
+                                      "awaiting supervisor decision", "user", None)
+                self.assertEqual(row["since"], stamp)
         n = self.task("ended", designer)
         worker = self.ptt("take", n, session="W").stdout.strip()
         self.ptt("free", n, "--as", designer, "--reason", "gone", "--force")
