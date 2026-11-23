@@ -7,6 +7,8 @@
 - `ptt` knows Antigravity (`agy`): `tool: agy` restricts a task to it,
   start lines read `agy -i "/ptt-take N"` (also in `launch[]` and
   `resume[]`), and its sessions get `carry:` lines, not nudges.
+- `ptt inbox --quiet --hook` also answers Antigravity's `PreInvocation`
+  event, in JSON, once per turn.
 - `ptt status` shows which review and comment IDs await a decision, with the
   author's stance. JSON format 1 includes these details in `rows[].detail`.
 - Approve changes as reviewed if the author agrees. Agreement authorizes the

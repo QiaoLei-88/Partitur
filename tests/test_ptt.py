@@ -1040,6 +1040,40 @@ else:
         self.assertIn("was closed", hook(event).stdout)
         self.assertEqual(hook(event).stdout, "")
 
+    def test_inbox_hook_answers_antigravity_in_json(self):
+        """PreInvocation: JSON out, `{}` when nothing is new, on a later
+        invocation of the same turn, and on any error."""
+        holder = self.ptt("take", "designer", session="D").stdout.strip()
+        task = self.task("hook", holder)
+        worker = self.ptt("take", task, session="W").stdout.strip()
+
+        def hook(payload, env=None):
+            result = run("python3", str(self.rec / "bin" / "ptt"), "inbox", "--quiet", "--hook",
+                         input=payload, check=False, env=self.env() if env is None else env)
+            self.assertEqual((result.returncode, result.stderr), (0, ""))
+            return json.loads(result.stdout)
+
+        def event(number, sid="W"):
+            return json.dumps(dict(hookEventName="PreInvocation", conversationId=sid,
+                                   invocationNum=number, initialNumSteps=3, cwd="/elsewhere"))
+
+        self.assertEqual(hook(event(0)), {})
+        self.ptt("amend", task, "--as", holder, "--text", "new requirement", session="D")
+        self.assertEqual(hook(event(1)), {})      # not the turn's first invocation
+        env = dict(self.env(), ANTIGRAVITY_CONVERSATION_ID="other")
+        answer = hook(event(0), env=env)
+        text = answer["injectSteps"][0]["systemMessage"]["systemMessage"]
+        self.assertEqual(list(answer), ["injectSteps"])
+        self.assertTrue(text.startswith(f"ptt inbox for {worker} (new in the records"), text)
+        self.assertIn("amend event", text)
+        self.assertEqual(hook(event(0)), {})      # the mark moved
+        for bad in ('{"hookEventName":"PreInvocation"}',
+                    '{"hookEventName":"PreInvocation","conversationId":""}',
+                    '{"hookEventName":"PreInvocation","conversationId":7}'):
+            self.assertEqual(hook(bad), {})
+        shutil.rmtree(self.rec / ".git")
+        self.assertEqual(hook(event(0)), {})
+
     def test_note_reaches_its_recipient_until_deleted(self):
         """A note goes to the role or task its `to:` names, not to its author;
         it waits on the recipient, also a later holder, until it is deleted."""

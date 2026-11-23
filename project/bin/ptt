@@ -25,7 +25,11 @@ task; a task is given by its ID, `T0007` (also `0007` or `7`), sub-task
                                   what is new for NAME since it last looked, and what
                                    waits on it; --quiet prints only what is new, and
                                    nothing on any error (for a prompt hook)
-                                   --hook reads a UserPromptSubmit JSON event on stdin
+                                   --hook reads a prompt hook's JSON event on stdin:
+                                   UserPromptSubmit (Codex), or PreInvocation
+                                   (Antigravity: answers in JSON, `{}` when nothing
+                                   is new or on any error; checks only a turn's
+                                   first invocation)
   ptt tasks [--all]                tasks and their states
   ptt show TASK                    a task's charter, status, and events
   ptt take designer|integrator|TASK   take the root design task T0000 (designer),
@@ -91,7 +95,8 @@ Names given with --as are not authenticated: the records show who did what.
 Sessions: PTT_SESSION_ID overrides the tool's ID: CLAUDE_CODE_SESSION_ID,
 then CODEX_THREAD_ID, then CODEX_SESSION_ID, then ANTIGRAVITY_CONVERSATION_ID
 (Antigravity, tool id agy) for shell commands. `inbox --hook`
-uses the event's session_id instead, unless PTT_SESSION_ID is set. Codex's
+uses the event's session_id (Antigravity: conversationId) instead, unless
+PTT_SESSION_ID is set. Codex's
 shell and hook IDs must identify the same session to find its bound holder.
 `take` and `resume` bind the holder name to the ID. A write acting as a bound
 holder (--as NAME, the NAME of `leave`) from another session is refused, and
@@ -166,6 +171,7 @@ main-branch merge); an unavailable SHA is shown as unknown.
 """
 import argparse
 import fcntl
+import io
 import json
 import os
 import re
@@ -175,7 +181,7 @@ import socket
 import subprocess
 import sys
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, redirect_stdout
 from datetime import date, datetime, timezone
 from pathlib import Path
 
@@ -402,6 +408,7 @@ def git(*args, check=True, raise_=False):
 
 
 ACTOR = None                       # the holder this command writes as, when known
+HOOK = {}                          # the prompt hook event's format and whether to skip it
 
 
 def record(message, add=(), remove=(), created=(), undo=None):
@@ -1041,17 +1048,32 @@ def skill(command):
 
 
 def read_hook_session():
-    """Use the hook event's identity even when its process has no tool environment."""
+    """Use the hook event's identity even when its process has no tool environment:
+    Codex's UserPromptSubmit (`session_id`), or Antigravity's PreInvocation
+    (`conversationId`), whose answer is JSON and which runs before every model
+    call of a turn; only the first (`invocationNum` 0) checks the records."""
     try:
         event = json.load(sys.stdin)
     except ValueError:
-        die("inbox --hook: expected a UserPromptSubmit JSON event")
-    need(isinstance(event, dict) and event.get("hook_event_name") == "UserPromptSubmit",
-         "inbox --hook: expected a UserPromptSubmit event")
-    sid = event.get("session_id")
+        die("inbox --hook: expected a UserPromptSubmit or PreInvocation JSON event")
+    if isinstance(event, dict) and event.get("hookEventName") == "PreInvocation":
+        HOOK.update(format="agy", skip=event.get("invocationNum", 0) != 0)
+        field = "conversationId"
+    else:
+        need(isinstance(event, dict) and event.get("hook_event_name") == "UserPromptSubmit",
+             "inbox --hook: expected a UserPromptSubmit or PreInvocation event")
+        field = "session_id"
+    sid = event.get(field)
     need(isinstance(sid, str) and bool(sid.strip()) and "\n" not in sid and "\r" not in sid,
-         "inbox --hook: expected a nonempty session_id string")
+         f"inbox --hook: expected a nonempty {field} string")
     return sid
+
+
+def hook_answer(text):
+    """Antigravity's PreInvocation answer: `{}`, or the text as a system message."""
+    if not text.strip():
+        return "{}"
+    return json.dumps({"injectSteps": [{"systemMessage": {"systemMessage": text.strip()}}]})
 
 
 def holdings():
@@ -2636,11 +2658,17 @@ def check_format():
 
 def main():
     if sys.argv[1:2] == ["inbox"] and "--quiet" in sys.argv:
+        out, failed = io.StringIO(), False
         try:                      # a prompt hook: never fail, never print an error
             sys.stderr = open(os.devnull, "w")
-            run_main()
+            with redirect_stdout(out):
+                run_main()
         except BaseException:
-            pass
+            failed = True
+        if HOOK.get("format") == "agy":
+            print("{}" if failed else hook_answer(out.getvalue()))
+        else:
+            sys.stdout.write(out.getvalue())
         sys.exit(0)
     run_main()
 
@@ -2701,6 +2729,8 @@ def run_main():
     a = ap.parse_args()
     if a.cmd == "inbox" and a.hook:
         sid = read_hook_session()
+        if HOOK.get("skip"):
+            return
         os.environ["PTT_SESSION_ID"] = os.environ.get("PTT_SESSION_ID") or sid
     if a.cmd in ("record", "pr-move") and a.as_:
         a.message += f" (by {a.as_})"
