@@ -1305,9 +1305,8 @@ else:
             self.status_row(item, f"decided {decision}, not applied", integ, True)
 
     def test_status_times_each_wait_from_its_record(self):
-        cmd = runpy.run_path(str(self.rec / "bin/ptt"))["cmd_status"]
-
         def status(as_json):
+            cmd = runpy.run_path(str(self.rec / "bin/ptt"))["cmd_status"]
             output = StringIO()
             with patch("time.time", return_value=1578132000), redirect_stdout(output):
                 cmd(SimpleNamespace(json=as_json))  # 2020-01-04 10:00 UTC

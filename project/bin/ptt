@@ -181,8 +181,10 @@ import socket
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, redirect_stdout
 from datetime import date, datetime, timezone
+from functools import lru_cache
 from pathlib import Path
 
 REC = Path(__file__).resolve().parent.parent
@@ -200,8 +202,29 @@ def die(msg):
     sys.exit(f"ptt: {msg}")
 
 
+# Shared reads live for one command, or until its next records commit.
+_record_caches = []
+
+
+def record_cache(fn):
+    cached = lru_cache(maxsize=None)(fn)
+    _record_caches.append(cached.cache_clear)
+    return cached
+
+
+def clear_record_caches():
+    for clear in _record_caches:
+        clear()
+
+
+@record_cache
+def record_text(path):
+    return path.read_text()
+
+
+@record_cache
 def front_matter(path):
-    return parse_front_matter(path.read_text())
+    return parse_front_matter(record_text(path))
 
 
 def parse_front_matter(text):
@@ -453,6 +476,7 @@ def record(message, add=(), remove=(), created=(), undo=None, prepare=None):
         if isinstance(err, RuntimeError):
             die(f"commit failed, nothing recorded: {err}")
         raise
+    clear_record_caches()
     commit = git("rev-parse", "--short", "HEAD").stdout.strip()
     changes = git("diff-tree", "--root", "--no-commit-id", "--name-status", "-r", "-M",
                   commit).stdout.splitlines()
@@ -585,6 +609,7 @@ def announce_nudges(commit):
               file=sys.stderr)
 
 
+@record_cache
 def events(d):
     out = []
     for p in sorted(d.iterdir()) if d.is_dir() else []:
@@ -663,6 +688,7 @@ def key(number):
     return tuple(int(x) for x in number.split("."))
 
 
+@record_cache
 def all_tasks():
     found = []
     for place in PLACES:
@@ -721,9 +747,9 @@ def adopted_numbers(event):
     return {n.strip().zfill(4) for n in event.get("amends", "").split(",")}
 
 
-def raw_info(place, d):
+def raw_info(task):
+    place, number, d = task
     charter = front_matter(d / "charter.md")[0] if (d / "charter.md").exists() else {}
-    number = TASK_DIR.match(d.name).group(1)
     info = dict(number=number, slug=d.name.split("-", 1)[1], dir=d, place=place,
                 kind=charter.get("kind", "track"), tool=charter.get("tool", "any"),
                 depends=parse_ids(charter.get("depends", "")),
@@ -772,9 +798,12 @@ def raw_info(place, d):
     return info
 
 
+@record_cache
 def infos():
     """All tasks; a ready task whose dependencies are not all closed is blocked."""
-    out = [raw_info(p, d) for p, _, d in all_tasks()]
+    tasks = all_tasks()
+    with ThreadPoolExecutor(max_workers=8) as readers:
+        out = list(readers.map(raw_info, tasks))
     states = {i["number"]: i["state"] for i in out}
     for i in out:
         if i["state"] == "ready" and i["number"] != ROOT and any(states.get(dep) != "closed" for dep in i["depends"]):
@@ -1892,7 +1921,7 @@ def check_review_messages(directory, changes):
     request, _ = read("0001-request.md")
     if request.get("review_flow") != "response":
         return
-    pr = runpy.run_path(str(REC / "bin" / "pr"))
+    pr = pr_tool()
     last_number = max((name[:4] for name in recorded if EVENT.fullmatch(name)), default="0000")
     for index, name in enumerate(messages):
         if name not in changes or not name.endswith(("-response.md", "-decision.md", "-reply.md")):
@@ -2190,18 +2219,40 @@ def inbox_base(name, d):
     return git("log", "-1", "--format=%H", "--", rel, check=False).stdout.strip() or None
 
 
+@record_cache
+def pr_tool():
+    return runpy.run_path(str(REC / "bin" / "pr"))
+
+
+@record_cache
+def repo_checkouts():
+    pr = pr_tool()
+    pr["load_repos"](REC / "pr")
+    return pr["CHECKOUT"]
+
+
+def message_fields(path):
+    return front_matter(path)[0]
+
+
+@record_cache
+def request_summary(state, directory):
+    return pr_tool()["summarize"](state, directory,
+                                  fields=message_fields, review_text=record_text)
+
+
+@record_cache
 def request_merge(d):
     """Use pr's merge lookup: an explicit decision SHA, else the local main branch."""
-    pr = runpy.run_path(str(REC / "bin" / "pr"))
-    decision = pr["decision"](d) or {}
+    pr = pr_tool()
+    decision = pr["decision"](d, fields=message_fields) or {}
     if decision.get("merge_commit"):
         return decision["merge_commit"]
     repo = front_matter(d / "0001-request.md")[0].get("repo")
     try:
-        pr["load_repos"](REC / "pr")
+        checkout = repo_checkouts().get(repo)
     except (OSError, SystemExit):
         return "unknown"
-    checkout = pr["CHECKOUT"].get(repo)
     if not checkout:
         return "unknown"
     return pr["merge_commit"](REC.parent / checkout, pr["MAIN"][repo], d.name[:6], decision) or "unknown"
@@ -2261,8 +2312,7 @@ def news(name, held, base, commits=None, items=None):
             if requester == name and writer != name:
                 out.append(f"request {d[:6]}: new {kind} {f[:4]} ({sha(area, d, f)})")
             elif held == ("role", "integrator") and writer != name and kind == "response":
-                pr = runpy.run_path(str(REC / "bin" / "pr"))
-                info, _ = pr["summarize"](place, msg.parent)
+                info, _ = request_summary(place, msg.parent)
                 step = f", {info['step']}" if info["message"] == f else ""
                 out.append(f"request {d[:6]}: new response {f[:4]}{step} ({sha(area, d, f)})")
             elif held == ("role", "integrator") and writer != name and kind in ("request", "reply"):
@@ -2395,11 +2445,12 @@ def short_task(number):
     return "T" + ".".join(str(i) for i in key(number))
 
 
+@record_cache
 def open_requests():
-    pr = runpy.run_path(str(REC / "bin" / "pr"))
+    pr = pr_tool()
     result = []
     for state, directory in pr["requests"](REC / "pr", ("open",)):
-        info, _ = pr["summarize"](state, directory)
+        info, _ = request_summary(state, directory)
         if info:
             result.append((directory, info))
     return result
@@ -2805,16 +2856,19 @@ def run_main():
                          capture_output=True, text=True).stdout.strip()
     need(Path(own).resolve() == git_dir(), "ptt runs only in the primary checkout of the "
          "records repository, not in a linked worktree: all sessions must share one state")
-    check_format()
     run = globals()["cmd_" + a.cmd.replace("-", "_")]
     if a.cmd in MUTATING:
         with lock():
+            clear_record_caches()
+            check_format()
             actor = a.name if a.cmd in ("leave", "resume") else getattr(a, "as_", None)
             if a.cmd not in ("take", "resume"):
                 check_session(None if actor == "user" else actor)
             ACTOR = actor or bound_here()
             run(a)
     else:
+        clear_record_caches()
+        check_format()
         run(a)
 
 
