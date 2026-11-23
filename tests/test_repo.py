@@ -159,6 +159,15 @@ class Repo(unittest.TestCase):
                       "starts with the printed `/rename` line (`ptt-take` step 4)",
                       " ".join((ROOT / "templates/rules.md").read_text().split()))
 
+    def test_rules_block_fits_its_budget(self):
+        """T0030: the block every session loads each turn stays within 16 KB,
+        so that a project's own rules fit beside it under a 24,000-byte limit
+        per rules file. Command steps belong in their skills."""
+        text = (ROOT / "templates" / "rules.md").read_text()
+        begin = text.index("<!-- partitur rules begin")
+        end = text.index("<!-- partitur rules end -->") + len("<!-- partitur rules end -->")
+        self.assertLessEqual(len(text[begin:end].encode()), 16384)
+
     def test_rules_name_commands_in_the_sessions_tool(self):
         rules = " ".join((ROOT / "templates" / "rules.md").read_text().split())
         self.assertIn("Name a command for the user in your own tool's notation.", rules)
