@@ -444,6 +444,44 @@ class RunGc(unittest.TestCase):
         self.assertIn(open_run.name, out)
         self.assertNotIn(free.name, out)
 
+    def test_done_prints_only_the_holders_cleanup_and_open_heads(self):
+        owner = "worker-T0001"
+        self.task("open", "reminder", ["release", "take"])
+        closed = self.branch_commit("finished")
+        self.request("merged", "000001", "finished", closed)
+        open_head = self.branch_commit("working")
+        self.request("open", "000002", "working", open_head)
+        whole = self.make_run("whole run", owner, "finished", closed)
+        cited = self.make_run("cited-run", owner, "finished", closed, files=["build/a"])
+        kept = self.make_run("open-run", owner, "working", open_head)
+        other = self.make_run("other-run", "worker-T0009", "finished", closed)
+        (self.records / "evidence.md").write_text(f"Run {cited.name}.")
+        self.records_commit()
+
+        gc = self.gc("--as", owner).stdout
+        done = run("python3", str(self.records / "bin/ptt"), "done", "1", "--as", owner).stdout
+        self.assertIn("reported;", done)
+        self.assertIn(f"{whole.name}: all", done)
+        self.assertIn(f"{cited.name}: build: 1 inferred", done)
+        self.assertIn(f"{kept.name}: kept (head open", done)
+        self.assertNotIn(other.name, done)
+        self.assertIn("ask before removing", done)
+        self.assertEqual(self.commands(done), self.commands(gc))
+        self.assertEqual(len(self.commands(done)), 2)
+        self.assertEqual(done.split("commands (")[1].splitlines()[0],
+                         gc.split("commands (")[1].splitlines()[0])
+        self.assertTrue(whole.exists())
+        self.assertTrue((cited / "build").exists())
+
+    def test_done_without_owned_runs_prints_no_list(self):
+        self.task("open", "reminder", ["release", "take"])
+        self.records_commit()
+        out = run("python3", str(self.records / "bin/ptt"), "done", "1",
+                  "--as", "worker-T0001").stdout
+        self.assertIn("reported;", out)
+        self.assertNotIn("commands", out)
+        self.assertNotIn("ask before removing", out)
+
     def test_task_heads(self):
         head = self.branch_commit("t1")
         wt = self.root / "worktrees" / "t1"

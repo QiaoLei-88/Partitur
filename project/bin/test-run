@@ -643,6 +643,10 @@ def cmd_gc(a):
             print(f"  {human(size):>7}  {p.name}{'/' if p.is_dir() and not p.is_symlink() else ''}")
             commands["run records, named paths, and scratchpad"].append(
                 (removal(p), size))
+    print_commands(commands)
+
+
+def print_commands(commands):
     entries = [(name, items) for name, items in commands.items() if items]
     total = sum(size for _, items in entries for _, size in items)
     count = sum(len(items) for _, items in entries)
@@ -653,6 +657,34 @@ def cmd_gc(a):
         print(f"{name} ({len(items)}, frees {human(group_total)}):")
         for command, _ in items:
             print(f"  {command}")
+
+def owned_inventory(owner=None):
+    """Read only identified creators' runs, optionally just one holder's."""
+    headers = {}
+    for path in scan([WS / "test-runs"], []):
+        header = run_header(path)
+        by = (header or {}).get("by")
+        if by and by not in ("-", "unknown") and (owner is None or owner == by):
+            headers[path] = header
+    if headers:
+        yield from inventory(headers, Heads())
+
+
+def report_done_cleanup(owner):
+    """Print this holder's open heads and reviewable commands after done."""
+    seen = set()
+    commands = {group: [] for group in (DECLARED, INFERRED, WHOLE)}
+    for run in owned_inventory(owner):
+        if run.state == "open":
+            print(f"{run.path.name}: kept (head open: {run.head})")
+        if run.targets:
+            print(f"{run.path.name}: {run.goes}")
+            for group, path, _ in run.targets:
+                commands[group].append((removal(path), disk_usage(path, seen)))
+    if any(commands.values()):
+        print_commands(commands)
+        print("Report these candidates to the user and ask before removing them.")
+
 
 
 def main():
