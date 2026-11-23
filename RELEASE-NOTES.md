@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- For new requests the user decides directly in the integrator's session
+  after review. A changes decision authorizes the author to implement and
+  reply. Decision rows show the review, recommendation and required IDs.
+  Status JSON retains format 1, with `author: "none"` and `disputed: []`
+  on direct decisions. Existing requests marked `review_flow: response` retain their earlier
+  protocol through completion.
 - `ptt status` reports run cleanup counts per holder in the terminal and JSON.
 - `test-run gc` measures proposed runs in one pass. Other runs are listed without sizes.
 - `ptt done` prints the reporting holder's run cleanup commands for a user decision.

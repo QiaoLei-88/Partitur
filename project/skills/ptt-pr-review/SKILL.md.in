@@ -54,16 +54,16 @@ current states and merge order.
 ## Review request N
 
 A nudge (a cross-session message "new in your inbox", see `/ptt-inbox`)
-starts steps 1-6 for a request waiting for review. A response notice
-starts the decision question in step 6 only if a user decision is pending.
+starts steps 1-6 for a request waiting for review.
 
 At the start of an integration session, read `<records>/handoff/integrator.md`.
 
 1. Read the whole conversation in order: `<records>/bin/pr show N`. Review
-   only if `pr list` says "waiting for review". For a response or review
-   awaiting a user decision, go to the question in step 6 without writing another
-   review. While waiting for the author, return unless the user chooses
-   to decide early. For a decision already recorded, report its status and stop.
+   only if `pr list` says "waiting for review". For a review awaiting decision,
+   ask the question in step 6 without another review. On an existing
+   marked request follow the upgrade instructions in `<records>/pr/README.md`.
+   For a decision already recorded, report its status and stop unless the
+   user revises it. Record the new decision as in step 7.
 2. Take `head` and `base` from the latest requester message giving each.
    If `git -C <repo> rev-parse <branch>` differs from `head`, the request is
    stale: say so in the review instead of reviewing a moving branch.
@@ -127,30 +127,16 @@ At the start of an integration session, read `<records>/handoff/integrator.md`.
    has your number and is already recorded, rename yours to the next free
    one. Record only this file:
    `<records>/bin/ptt record -m "pr NNNNNN: review MMMM" <file>`.
-   **Decision question.** In requests marked `review_flow: response`, a
-   changes-requested review first goes to the author. After recording
-   the review, offer "Changes as in review R if the author agrees" as the
-   early approval option. On AtE, record that
-   conditional decision immediately (step 7). Otherwise wait for the
-   response or follow the user's unconditional early decision.
-   An agreeing response to the conditional decision ends the user's step;
-   ask nothing. If disputed, only the listed IDs need a decision; the
-   others stand. Without conditional approval, read both records. When the
-   author agrees as reviewed, ask once, here, in about three lines:
+   **Decision question.** After recording the review, ask here, in the
+   integrator's session. For example:
 
    ```
    Decide PR N (task), review R?
-   1. Changes as in review R (the author agrees; recommended)
-   2. No decision, discuss further
+   1. Changes as in review R (recommended)
+   2. Apply only named comments (give IDs and reasons for required overrides)
+   3. No decision, discuss further
    ```
 
-   Otherwise ask only about disputed IDs or different intended changes:
-   give both views and their options, covering agreed IDs by reference.
-   No rebuttal review. With no response, say so and give the user the
-   review recommendation without attributing agreement. A recommendation
-   to merge or reject goes straight to the user's decision. A request
-   without the marker keeps the previous timing: give the comments and
-   recommendation, leaving room for the author's stance in conversation.
    Keep the decision list right after its question line, never after another
    numbered list. Where an override is offered: Merge anyway (give the
    comment IDs and your reason).
@@ -182,16 +168,12 @@ At the start of an integration session, read `<records>/handoff/integrator.md`.
    possibly with changed comments; one that is not an option: ask again,
    rules file), check for required comments being overridden (rules file).
    Obtain any missing reason from the user before recording the decision.
-   Reread this round for a response that arrived since the question. Record
-   only the user's actual decision; surface any new dispute it leaves open.
-   For conditional approval of an unanswered review, add
-   `condition: author-agrees`, `review: RRRR` and `response: none`.
-   If a response arrived first, agreement already satisfies the condition;
-   record the ordinary decision citing that response without asking again.
-   If it disputes IDs, retain the approval of undisputed changes in the
-   decision brief and ask only about the outstanding IDs.
+   Reread the latest round and confirm the decision still applies to its
+   reviewed head. For changes, quote the review number and identify the
+   scope as all changes as reviewed or the specific approved comment IDs.
+   Ask for any missing IDs before recording a partial approval.
    Then write `MMMM-decision.md` and record it before anything else:
-   `<records>/bin/ptt record -m "pr NNNNNN: decision <merge|changes
+   `<records>/bin/ptt record --as NAME -m "pr NNNNNN: decision <merge|changes
    requested|reject|withdraw>" <file>`. Then:
    - **Merge**: check the ancestry again (step 3; `<main>` may have moved);
      if it fails, record that the requester must bring the branch up to
@@ -201,9 +183,8 @@ At the start of an integration session, read `<records>/handoff/integrator.md`.
      merge --no-ff <head> -m "Merge <branch> (pr NNNNNN)"` (exactly this
      message: it is how the merge is found), then `<records>/bin/ptt pr-move
      NNNNNN merged -m "pr NNNNNN: merged as <merge SHA>"`.
-   - **Request changes**: the request stays open. For a marked request,
-     authorize the specified edits, tests and recorded reply in the decision.
-     The author briefs only departures from its response.
+   - **Request changes**: the request stays open. The recorded decision nudges
+     the author and authorizes the specified edits, tests and reply.
    - **Reject** or **withdraw**: `<records>/bin/ptt pr-move NNNNNN closed -m
      "pr NNNNNN: <rejected|withdrawn>"`.
    - After a merge, reject, or withdrawal: `<records>/bin/test-run gc
@@ -269,7 +250,6 @@ recorded_by: <holder name>
 date: <YYYY-MM-DD>
 head: <full SHA decided on>
 decision: <merge|changes-requested|reject|withdraw>
-response: <number considered, or none if deciding without a response>
 ---
 
 # Decision

@@ -84,7 +84,7 @@ Antigravity 中的一个或几个；系统为 Linux 或 macOS（Windows 上使�
 | 根据你的话题和要点发送便笺 | 任意会话 | `/ptt-note <收件人>`（designer、integrator 或开放任务的 ID） |
 | 在 `/clear` 后或新会话中继续持有原角色 | 继续工作的会话 | `/ptt-resume <名字>`（不带名字时只列出持有者，在安静点留下交接标记的排在最前） |
 | 提交已完成的工作供审查 | 任务持有者 | `/ptt-pr-submit` |
-| 回复审查意见 | 任务持有者 | 审查要求修改时，作者记录一次表态（`response`），由集成者请你作一次决定。作者用 `/ptt-pr-reply` 执行并记录回复；只有决定偏离先前表态的部分才用 `/ptt-pr-draft-reply` 单独说明。未带 `review_flow: response` 标记的旧请求仍先在会话中表态，决定要求修改后再简报计划。 |
+| 审查后作决定 | 你，在集成者会话 | 你可以采纳全部意见，也可以指定要改的意见编号。集成者先记录决定。作者收到修改决定后执行，用 `/ptt-pr-reply` 记录回复。 |
 | 审查并执行你的决定 | 集成者（通过 `/ptt-take integrator` 领取） | `/ptt-pr-review` |
 | 报告任务完成／验收任务 | 持有者／其上级 | `/ptt-done` / `/ptt-close N` |
 | 开启或关闭会话之间的自动提醒 | 任意会话 | `/ptt-nudges on` / `/ptt-nudges off` |

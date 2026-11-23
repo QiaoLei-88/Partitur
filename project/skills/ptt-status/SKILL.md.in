@@ -12,6 +12,6 @@ writes (it writes none); other work needs AtE (rules file).
 Run `<records>/bin/ptt status`. Report as the rules file says: an overview
 line per item, then one topic at a time, starting with what waits on the
 user. Use the actors and steps as printed. For an unseen item whose
-session you cannot nudge, give the printed carry line verbatim. A seen
-review can still await the author's stance. Ask for a decision for any
+session you cannot nudge, give the printed carry line verbatim. Until the author replies,
+a decided change stays on the author's row. Ask for a decision for any
 record the session can write itself; the user chooses whether to authorize it.

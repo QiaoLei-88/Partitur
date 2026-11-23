@@ -212,8 +212,8 @@ else:
         (req / "0001-request.md").write_text("x\n")
         r = self.ptt("record", "-m", "submit", str(req))
         self.assertIn("request 000001-x waits", r.stderr)
-        (req / "0002-reply.md").write_text("x\n")
-        self.assertNotIn("integrator", self.ptt("record", "-m", "reply", str(req)).stderr)
+        (req / "0002-review.md").write_text("x\n")
+        self.assertNotIn("integrator", self.ptt("record", "-m", "review", str(req)).stderr)
         self.ptt("take", "integrator")
         req2 = self.rec / "pr" / "open" / "000002-y"
         req2.mkdir()
@@ -475,6 +475,74 @@ else:
         self.ptt("cancel", n, "--as", d, "--reason", "superseded")
         self.assertTrue(any((self.rec / "tasks" / "cancelled").iterdir()))
 
+    def test_direct_decision_after_review(self):
+        author = self.ptt("take", "designer", session="D").stdout.strip()
+        integrator = self.ptt("take", "integrator", session="I").stdout.strip()
+        directory = self.rec / "pr/open/000049-example"
+        directory.mkdir(parents=True)
+        (self.rec / "pr/repos").write_text("code code master\n")
+        head = "a" * 40
+
+        def write(name, fields, body, session, error=None):
+            path = directory / name
+            path.write_text(f"---\nkind: {name[5:-3]}\nhead: {head}\n{fields}\n---\n\n{body}\n")
+            args = ("record", "-m", name, str(path))
+            if error:
+                self.assertIn(error, self.refused(*args, session=session))
+                path.unlink()
+            else:
+                self.ptt(*args, session=session)
+
+        def check_turn(list_step, row_step, actor, seen):
+            listing = run(str(self.rec / "bin/pr"), "list").stdout
+            self.assertIn(list_step, next(line for line in listing.splitlines() if line.startswith("000049 ")))
+            # status_row also checks the terminal section and requires exactly one row for this request.
+            return self.status_row("PR 49", row_step, actor, seen)
+
+        requester = f"author: requester\nsession: {author}"
+        reviewer = f"author: reviewer\nsession: {integrator}"
+        decision = f"author: user\nrecorded_by: {integrator}\ndecision: changes-requested"
+        comments = "## Comments\nC1 (required): Add the release note.\nC2 (required): Rebase the branch."
+        write("0001-request.md", requester + "\nreview_flow: response", "", "D", "omit review_flow")
+        write("0001-request.md", requester + "\nrepo: code", "", "D")
+        write("0002-review.md", reviewer + "\nrecommendation: changes-requested", comments, "I")
+        row = check_turn("waiting for decision", "waiting for decision", "user", None)
+        self.assertEqual(row["detail"], dict(review="0002", recommendation="changes-requested",
+                                             required=["C1", "C2"], author="none", disputed=[]))
+        self.assertIn("    review 0002, changes-requested, required: C1, C2",
+                      self.ptt("status").stdout.splitlines())
+        self.assertNotIn("new review", self.ptt("inbox", session="D").stdout)
+        write("0003-response.md", requester + "\nstance: agree", "", "D", "no response")
+        write("0003-reply.md", requester, "", "D", "recorded changes decision")
+        write("0003-decision.md", decision + "\ncondition: author-agrees", "", "I", "without condition")
+        write("0003-decision.md", decision, "", "D", "integrator records")
+        write("0003-decision.md", decision, "1 AtE: Changes as in review 0002.", "I")
+        check_turn("waiting for author", "changes decided (the author)", author, False)
+        self.assertIn("new decision 0003", self.ptt("inbox", session="D").stdout)
+        write("0004-reply.md", requester, "Decision 0003 implemented as approved.", "D")
+        check_turn("waiting for review", "waiting for review", integrator, False)
+
+        write("0005-review.md", reviewer + "\nrecommendation: changes-requested",
+              "## Comments\nC3 (required): Revise the note.\nC4 (required): Rebase again.", "I")
+        selected = "Apply only C3.\n\n## Required comment overrides\nC4: The base already contains the fix."
+        write("0006-decision.md", decision, selected, "I")
+        check_turn("waiting for author", "changes decided (the author)", author, False)
+        self.assertIn(selected, run(str(self.rec / "bin/pr"), "show", "49").stdout)
+        write("0007-reply.md", requester, "Decision 0006 implemented as approved.", "D")
+        write("0008-review.md", reviewer + "\nrecommendation: merge", "No departures.", "I")
+        row = check_turn("waiting for decision", "waiting for decision", "user", None)
+        self.assertEqual(row["detail"], dict(review="0008", recommendation="merge",
+                                             required=[], author="none", disputed=[]))
+        write("0009-decision.md", f"author: user\nrecorded_by: {integrator}\ndecision: merge", "1 AtE: Merge.", "I")
+        check_turn("decided merge, not applied", "decided merge, not applied", integrator, True)
+
+    def import_marked_request(self, directory, fields):
+        # The old client wrote this marker before the records were opened by this version.
+        path = directory / "0001-request.md"
+        path.write_text(f"---\nkind: request\nreview_flow: response\n{fields}\n---\n")
+        run("git", "-C", str(self.rec), "add", "--", str(path))
+        run("git", "-C", str(self.rec), "commit", "-qm", "import marked request")
+
     def test_review_response_and_early_decision(self):
         author = self.ptt("take", "designer", session="D").stdout.strip()
         integrator = self.ptt("take", "integrator", session="I").stdout.strip()
@@ -505,7 +573,7 @@ else:
         fields = f"author: requester\nsession: {author}"
         response = fields + "\nreview: 0002\nstance: agree"
         decision = f"author: user\nrecorded_by: {integrator}\ndecision: changes-requested"
-        message("0001-request.md", fields + "\nreview_flow: response\nrepo: code", writer="D")
+        self.import_marked_request(directory, fields + f"\nrepo: code\nhead: {head}")
         message("0002-review.md", changes, "C1 (required): Check the bound.")
         self.assertIn("waiting for the author's response", step())
         self.status_row("PR 1", "waiting for the author's response", author, False)
@@ -565,7 +633,7 @@ else:
                 else:
                     self.ptt(*args, session=session)
 
-            record("0001-request.md", request_fields + "\nreview_flow: response\nrepo: code", "D")
+            self.import_marked_request(directory, request_fields + f"\nrepo: code\nhead: {head}")
             record("0002-review.md", f"session: {integrator}\nrecommendation: changes-requested",
                    "I", "## Comments\nC1 (required): Add a note.\nC2 (required): Update the branch.")
             record("0003-decision.md", condition, "D", error="integrator")
@@ -1263,6 +1331,14 @@ else:
             for private in ("Private comment.", "Another comment.", "Private objection.", "C3"):
                 self.assertNotIn(private, report)
 
+        self.ptt("pr-move", "1", "closed", "-m", "close imported request")
+        listing = run(str(self.rec / "bin/pr"), "list", "all").stdout
+        self.assertRegex(listing, r"(?m)^000001\s+closed\s")
+        conversation = run(str(self.rec / "bin/pr"), "show", "1").stdout
+        self.assertIn("review_flow: response", conversation)
+        self.assertIn("0004-response.md", conversation)
+        self.assertIn("Private objection.", conversation)
+
     def test_status_tracks_the_review_and_each_actors_inbox(self):
         designer = self.designer()
         task = self.task("probe", designer)
@@ -1281,7 +1357,10 @@ else:
         self.assertEqual(row["carry_command"], {"tool": "unknown", "text": None})
         self.assertIn("(unknown tool)", row["carry"])
         message("0002-review.md", f"author: reviewer\nsession: {integ}\nrecommendation: changes-requested", "I")
-        step = "waits on the author's stance, then on the user"
+        self.status_row(item, "waiting for decision", "user", None)
+        self.assertNotIn("new review", self.ptt("inbox", session=sid).stdout)
+        message("0003-decision.md", f"author: user\nrecorded_by: {integ}\ndecision: changes-requested", "I")
+        step = "changes decided (the author)"
         row = self.status_row(item, step, worker, False)
         name = self.ptt("whoami", worker).stdout.split("session name: ")[1].splitlines()[0]
         self.assertEqual(row["carry"], f"in session {name} (Codex) type $ptt-inbox")
@@ -1293,9 +1372,6 @@ else:
         seen = self.status_row(item, step, worker, True)
         self.assertIsNone(seen["carry"])
         self.assertIsNone(seen["carry_command"])
-        message("0003-decision.md", f"author: user\nrecorded_by: {integ}\ndecision: changes-requested", "I")
-        step = "changes decided (the author)"
-        self.status_row(item, step, worker, False)
         request_state, = json.loads(self.ptt("status", "--json").stdout)["requests"]
         self.assertEqual(request_state["step"], step)
         message("0004-reply.md", f"author: requester\nsession: {worker}", sid)
@@ -1675,9 +1751,13 @@ else:
         (req / "0002-review.md").write_text(f"---\nkind: review\nsession: {i}\n---\n")
         self.ptt("record", "-m", "pr 000001: review", str(req), session="I")
         self.assertNotIn("0002", self.ptt("inbox", i).stdout)
+        self.assertEqual(self.ptt("inbox", "--quiet", session="W").stdout, "")
+        (req / "0003-decision.md").write_text(
+            f"---\nkind: decision\nauthor: user\nrecorded_by: {i}\ndecision: changes-requested\n---\n")
+        self.ptt("record", "-m", "decision", str(req), session="I")
         quiet = self.ptt("inbox", "--quiet", session="W").stdout
         self.assertIn(f"ptt inbox for {w}", quiet)
-        self.assertIn("request 000001: new review 0002", quiet)
+        self.assertIn("request 000001: new decision 0003", quiet)
         self.assertEqual(self.ptt("inbox", "--quiet", session="W").stdout, "")
         self.ptt("pr-move", "1", "merged", "-m", "pr 000001: merged", session="I")
         self.assertIn("request 000001: now merged", self.ptt("inbox", w).stdout)
@@ -1711,8 +1791,9 @@ else:
                     f"---\nkind: request\nsession: {requester}\n{task_line}---\n")
                 self.ptt("record", "-m", "request", str(request))
                 (request / "0002-decision.md").write_text(
-                    f"---\nkind: decision\nsession: {integ}\nmerge_commit: {'a' * 40}\n---\n")
-                self.ptt("record", "-m", "decision", str(request))
+                    f"---\nkind: decision\nauthor: user\nrecorded_by: {integ}\ndecision: "
+                    f"{'merge' if place == 'merged' else 'reject'}\nmerge_commit: {'a' * 40}\n---\n")
+                self.ptt("record", "-m", "decision", str(request), session=si)
                 # Clear review/request notices; this check is specifically about the move.
                 self.ptt("inbox", d, session=sd)
                 self.ptt("inbox", sub, session=ss)
@@ -2305,14 +2386,17 @@ else:
         notes.mkdir(parents=True)
         (notes / "f.md").write_text("---\nto: designer\n---\n\nA finding.\n")
         self.assertEqual(nudged(self.ptt("record", "-m", "n", str(notes / "f.md"), session=sw)), [d])
-        # a new request, to the integrator; a review, to the requester
+        # A request nudges the integrator. Only the recorded decision nudges the requester.
         pr = self.rec / "pr" / "open" / "000001-probe"
         pr.mkdir(parents=True)
         (pr / "0001-request.md").write_text(f"---\nkind: request\nsession: {w}\n---\n")
         self.assertEqual(nudged(self.ptt("record", "-m", "pr", str(pr), session=sw)), [i])
         (pr / "0002-review.md").write_text(f"---\nkind: review\nsession: {i}\n---\n")
         self.assertEqual(nudged(self.ptt("record", "-m", "rv", str(pr / "0002-review.md"),
-                                         session=si)), [w])
+                                         session=si)), [])
+        (pr / "0003-decision.md").write_text(
+            f"---\nkind: decision\nauthor: user\nrecorded_by: {i}\ndecision: changes-requested\n---\n")
+        self.assertEqual(nudged(self.ptt("record", "-m", "decision", str(pr), session=si)), [w])
         # switched off: manual carry only, nothing lost; `who` shows the switch
         self.assertEqual(self.ptt("nudges").stdout, "nudges on\n")
         self.assertEqual(self.ptt("nudges", "off").stdout, "nudges off\n")

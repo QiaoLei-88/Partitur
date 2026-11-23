@@ -1,6 +1,6 @@
 ---
 name: ptt-pr-draft-reply
-description: "Brief only changes that depart from the author's response, or brief the full plan for a legacy request. Writes nothing. Argument: none or request number N."
+description: "Show the plan for carrying out a recorded changes decision when asked. Writes nothing. Argument: none or request number N."
 disable-model-invocation: true
 ---
 
@@ -24,22 +24,12 @@ A follow-up is a new request (`/ptt-pr-submit`).
 
 1. Read `<records>/bin/pr show N`, the reviewed code and the decision for
    the latest round. Stop on merge, reject or withdrawal even if the
-   request has not yet moved. Before the decision, a changes-requested
-   review of a marked request takes a response under `/ptt-pr-reply`;
-   this draft command does not record it.
-2. For `review_flow: response`, compare the decision with the response.
-   A conditional decision still awaiting a response goes to
-   `/ptt-pr-reply`. Agreement activates it directly; with disputes, wait
-   for the decision on those IDs before briefing departures.
-   When they agree, the decision already authorizes the changes and reply.
-   Brief only the departures: the affected IDs, changed approach, commits
-   and verification. With no response, brief only choices left open by
-   the decision. Ask for AtE on those departures and the resulting reply.
-3. Legacy request (no marker): before the decision, give the author's
-   stance per comment and reasons for disagreement, then stop. After a
-   changes-requested decision, brief the plan per ID, resulting commits
-   (folds, splits, additions, recovery tag), verification and Unknowns.
-   Offer a decision naming the work and reply. Give diffs and reply text
-   only on request.
+   request has not yet moved. Without a changes decision, wait.
+2. On request, describe the changes the decision authorizes, the affected
+   comment IDs, resulting commits (folds, splits, additions, recovery tag)
+   and verification. The author can proceed directly under `/ptt-pr-reply`.
+   If a decided change is infeasible or harmful, stop and explain why in
+   your own session. Write no note or record. The user may decide here or
+   in the integrator's session. The integrator records the revised decision.
 
 Write nothing: no file, no commit, no recorded message.

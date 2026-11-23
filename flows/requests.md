@@ -15,9 +15,8 @@ pr/
     NNNNNN-short-name/  one request, in whichever of the three it is
       0001-request.md   requester: summary, repo, branch, base, head, worktree
       0002-review.md    integrator: analysis, comments C1..., recommendation
-      0003-response.md  author: stance, if the review requests changes
-      0004-decision.md  user's decision, recorded by the integrator
-      0005-reply.md     requester: answers by comment ID, new head
+      0003-decision.md  user's decision, recorded by the integrator
+      0004-reply.md     requester: resulting head and departures
       ...
       MMMM-cleanup.md   integrator: what was removed after the cooldown
 ```
@@ -57,23 +56,18 @@ repository, and a table maps repositories to checkouts and main branches
    Give an overview line per request, reviewed or waiting, then report one
    request per message with its own decision; the next report follows the
    user's answer. `/ptt-pr-reply` likewise handles one request per message.
-6. **Review responses.** New requests carry `review_flow: response`.
-   A changes-requested review takes one response from the author, naming
-   its review number and reviewed head. All agreed as reviewed takes one
-   line. Otherwise give the stance per ID, reasons for disagreement and
-   any different intended change. The integrator asks once, about the
-   disputed items only, or offers changes as reviewed when all agree.
-   There is no rebuttal review. A decision may precede the response;
-   write `response: none` in that decision. With conditional approval,
-   the author still responds: agreement authorizes the reply immediately,
-   while only disputed IDs come back to the user. A merge recommendation goes
-   directly to decision. The decision authorizes the specified changes
-   and reply. Brief only departures from the response; reply and re-review
-   report only departures from the approved changes (C7, proposed timing).
-   Unmarked requests finish with the earlier timing: stance in conversation,
-   decision, draft-reply brief and approved reply.
+6. **Direct decision.** Ask for the user's decision in the integrator's
+   session as soon as the review is recorded. A changes decision specifies
+   all changes as reviewed or names the approved comments. Record the
+   decision first, then nudge the author to carry it out, verify and reply.
+   Reply and re-review report departures from the approved changes and
+   new findings (C7, proposed timing). If a decided change is infeasible
+   or harmful, the author stops and explains why in its own session,
+   without a note or record. The user may decide there or in the
+   integrator's session. The integrator records the resulting decision.
+   Until the author replies, `ptt status` and Pult show the author's step.
 7. **Comments by ID**, continued across rounds, each marked required or
-   optional; responses and departures refer to those IDs (C6).
+   optional; decisions and departures refer to those IDs (C6).
 8. **Rewrites.** Rebase and fixup are routine on the request's branch. Tag
    the old head `recovery/<reason>/<branch-slug>` (`-2`, `-3` when
    repeated) before rewriting; the reply gives old-to-new SHAs and a
@@ -102,11 +96,7 @@ repository, and a table maps repositories to checkouts and main branches
 | Latest message | Whose turn |
 | --- | --- |
 | request, reply | integrator: review |
-| changes-requested review on a marked request | author: record one response (user may decide early) |
-| conditional decision awaiting a response | author: record one response |
-| response to a conditional decision | agreement: author replies; disputes: user decides on those IDs |
-| ordinary response, merge or reject recommendation | user: decide |
-| legacy review | author: stance in conversation, then user: decide |
+| review | user: decide in the integrator's session |
 | decision recorded, not yet carried out | integrator: merge or move the directory |
 | decision: changes requested | requester: reply |
 | decision: merged, rejected, or withdrawn | integrator: cleanup after the cooldown (C11) |

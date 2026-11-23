@@ -47,7 +47,7 @@ Changing one of these means changing the tools or skills that use it.
 | Holder names | `designer-g<N>` (holders of `T0000`), `integrator-<N>`, `<kind>-<task ID>` (`track-T0007.1`), then `-2`, `-3` for later holders | G2 |
 | Stale holder | no record for 7 days, listed for the supervisor | G6 |
 | Request directories | `<records>/pr/{open,merged,closed}/NNNNNN-short-name/`, six-digit numbers | C1, C3a |
-| Message files | `MMMM-<kind>.md`, four digits; kinds request, review, response, decision, reply, cleanup | C1 |
+| Message files | `MMMM-<kind>.md`, four digits; kinds request, review, decision, reply, cleanup | C1 |
 | Worktrees | `worktrees/<topic>` in the workspace root; a task's: `worktrees/<task slug>` | F2 |
 | Run records | `test-runs/<UTC yyyymmddTHHMMSSZ>-<7-char sha>/` in the workspace root | E1, E7 |
 | Recovery tags | `recovery/<reason>/<branch, / as ->`, then `-2`, `-3` | C8 |
@@ -60,19 +60,12 @@ Changing one of these means changing the tools or skills that use it.
 
 ## Review messages
 
-On a request marked `review_flow: response`, every new response cites
-`review` (four-digit review number) and `head` (reviewed SHA). Its
-`stance` is `agree` or a space-separated list of distinct disputed IDs
-from that review's `C1 (required):` or `C2 (optional):` comment lines.
-Previously recorded responses remain valid.
-
-For "changes as reviewed if the author agrees", record a
-`changes-requested` decision with `condition: author-agrees`, the same
-`review` and `head`, and `response: none`. The author's one response
-follows. Agreement authorizes the changes and reply immediately. With
-disputes the undisputed changes stand; a subsequent decision covers only
-the disputed IDs and cites the response number. Without the condition an
-early decision closes the response step.
+A review goes directly to the user in the integrator's session. The
+integrator quotes the user's decision, including the review and either all
+changes as reviewed or the selected comment IDs. The decision records each
+overridden required ID and the user's reason. A changes decision authorizes
+the author to implement, verify and reply. Closed and merged histories
+retain their original message kinds and fields, including `response`.
 
 ## Project status
 
@@ -87,7 +80,7 @@ neither the records nor the session ID identify a tool.
 | Field | Contents |
 | --- | --- |
 | `format`, `nudges` | Integer `1`; boolean project-wide nudge setting. |
-| `rows[]` | `item` (short label), `step` (what happens next), `actor` (holder name, user, vacant role/task or unknown). User rows precede rows grouped by actor. `seen` is false for an event new to that actor's inbox, true for a known inbox event outside its unread items, null for a user, unbound actor, or step without an inbox event. `carry` gives the exact manual line when unseen, otherwise null. For an unseen item, `carry_command` has the target `tool` and ready-to-paste `text` (for example `$ptt-inbox` for `codex`). An unknown tool has null text and a manual fallback in `carry`. For other rows `carry_command` is null. On a request marked `review_flow: response`, a changes-requested review waits on its author until the response is recorded or the user decides early. A response waits on the user unless a conditional decision already covers the changes. Unmarked requests retain the author's stance in conversation. |
+| `rows[]` | `item` (short label), `step` (what happens next), `actor` (holder name, user, vacant role/task or unknown). User rows precede rows grouped by actor. `seen` is false for an event new to that actor's inbox, true for a known inbox event outside its unread items, null for a user, unbound actor, or step without an inbox event. `carry` gives the exact manual line when unseen, otherwise null. For an unseen item, `carry_command` has the target `tool` and ready-to-paste `text` (for example `$ptt-inbox` for `codex`). An unknown tool has null text and a manual fallback in `carry`. For other rows `carry_command` is null. A review waits on the user. A changes decision waits on the author until the reply, which waits on the integrator for re-review. |
 | `holders[]` | Live `name`, `role` and/or `task` (null when inapplicable), `kind`, `slug`, numeric `level`, `supervisor`, `session_id`, `session_name` (nullable), `tool` identifier (as `take` or `resume` recorded it; for older events inferred from the session ID), and integer `unseen` count. |
 | `ended[]` | Ending events today and the preceding six local calendar dates, with `holder`, `date` (YYYY-MM-DD), `end` (closed, left, freed, cancelled), last live `session_name` and recorded `ended_session_name` (nullable). |
 | `tasks[]` | All tasks with canonical `id`, `slug`, `state`, current `holder` (nullable), and ID lists `depends` and `blocked_by`. |
@@ -113,11 +106,16 @@ A request waiting on the user's review decision has the following detail:
 | --- | --- |
 | `review` | Four-digit number of this round's review. |
 | `recommendation` | `changes-requested`, `merge`, `reject`, or `unknown` for an unrecognized value. |
-| `required` | Required comment IDs in review order. After a conditional decision, only required IDs still in dispute. |
-| `author` | `none` (no recorded response yet), `agrees`, `disputes`, or `unknown` (a response without a recognized structured stance). |
-| `disputed` | Disputed IDs in response order, including optional comments; empty otherwise. |
+| `required` | Required comment IDs in review order. |
+| `author` | Format 1 compatibility field. Always `"none"` on direct decisions. |
+| `disputed` | Format 1 compatibility field. Always `[]` on direct decisions. |
 
-The terminal report puts these facts on one line under the step. "No
+An existing open request marked `review_flow: response` retains its earlier
+turns. Its `author` is `none`, `agrees`, `disputes`, or `unknown` for an
+unrecognized stance, and `disputed` lists the disputed IDs in response order. A conditional decision narrows its required IDs to those in dispute.
+
+The terminal shows the review, recommendation and required IDs on one line
+for a direct decision. "No
 read receipt" means the step has no applicable inbox read marker.
 
 `rows[].since` is the UTC time of the records event that started the

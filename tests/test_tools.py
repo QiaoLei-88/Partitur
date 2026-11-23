@@ -506,6 +506,23 @@ class RunGc(unittest.TestCase):
         self.assertCountEqual([Path(c.args[0]) for c in scan.call_args_list
                                if self.runs in Path(c.args[0]).parents], expected)
 
+    def test_status_json_with_review_and_cleanup_decisions(self):
+        owner = "worker-T0001"
+        finished = self.branch_commit("finished")
+        self.request("merged", "000001", "finished", finished)
+        self.make_run("20260101T000000Z-aaaaaaa", owner, "finished", finished)
+        pending = self.branch_commit("pending")
+        self.request("open", "000002", "pending", pending,
+                     dict(kind="review", author="reviewer", head=pending, recommendation="merge"))
+        self.records_commit()
+
+        state = json.loads(run("python3", str(self.records / "bin/ptt"), "status", "--json").stdout)
+        self.assertEqual(state["format"], 1)
+        details = {row["item"]: row["detail"] for row in state["rows"]}
+        self.assertEqual(details[f"{owner} has 1 run record to clean up"], {"holder": owner, "count": 1})
+        self.assertEqual(details["PR 2"], {"review": "0002", "recommendation": "merge",
+                                           "required": [], "author": "none", "disputed": []})
+
     def test_status_tracks_cleanup_by_creator_until_the_candidates_are_gone(self):
         owner = "worker-T0001"
         self.task("done", "finished", ["release", "take", "done", "close"])
