@@ -109,10 +109,14 @@ decision. Its object contains only structured facts:
 The terminal report puts these facts on one line under the step. "No
 read receipt" means the step has no applicable inbox read marker.
 
-`rows[].since` is the UTC commit time of the records event that started the
+`rows[].since` is the UTC time of the records event that started the
 current step, in ISO 8601 (for example, `2026-11-22T09:30:00Z`). For a
 request it is the commit of the latest message, also returned in
-`requests[].since`. A note uses the commit of its current version. A
+`requests[].since`. New task and role events store the UTC timestamp in `date:`.
+A changed note records its holder in `from:` (`user` for an unbound writer)
+and resets `updated:` to the recording time. Only the author may edit it.
+Status uses the Git commit time for older date-only events and notes without
+`updated:`. A
 ready task waits from release or return by its holder, or from the closure
 or dependency amendment that made it eligible. A missing event or a file
 with no recorded commit gives `null`. Inactivity

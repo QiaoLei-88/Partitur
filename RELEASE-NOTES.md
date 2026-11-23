@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- `ptt status` compares holders' inbox marks in one Git call and reuses
+  recent history to report wait times faster on large projects.
+- Task and role events now record UTC time in `date:`. Recording a changed
+  note fills in its author (`from:`) and refreshes its UTC update time
+  (`updated:`). Only the original author can edit a note.
 - `install --tool agy` installs for Antigravity: it links `AGENTS.md` and
   `.agents/skills/` (shared with Codex, kept while either remains) and adds
   a `PreInvocation` inbox hook to `.agents/hooks.json`. `--tool all` now

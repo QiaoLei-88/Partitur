@@ -120,18 +120,18 @@ def response_stance(fields):
     return "unknown", []
 
 
-def summarize(state, d):
+def summarize(state, d, fields=front_matter, review_text=Path.read_text):
     msgs = messages(d)
     if not msgs:
         return None, "no messages"
-    first = front_matter(msgs[0])
+    first = fields(msgs[0])
     info = {"base": first.get("base", "?"), "head": first.get("head", "?"),
             "title": first.get("title", "?"), "branch": first.get("branch", "?"),
             "repo": first.get("repo", "?"), "task": first.get("task", "-") or "-"}
     review = None
     previous = last = first
     for p in msgs[1:]:
-        previous, last = last, front_matter(p)
+        previous, last = last, fields(p)
         if last.get("kind") == "review":
             review = (p, last.get("recommendation"))
         if last.get("author") == "requester" and last.get("kind") != "response":
@@ -185,7 +185,7 @@ def summarize(state, d):
     info["detail"] = None
     if actor == "user" and review:
         path, recommendation = review
-        comments = review_comments(path.read_text())
+        comments = review_comments(review_text(path))
         required = [comment for comment, priority in comments.items() if priority == "required"
                     and (not conditional_response or comment in disputes)]
         if recommendation not in ("changes-requested", "merge", "reject"):
@@ -231,11 +231,11 @@ def slug(branch):
     return branch.replace("/", "-")
 
 
-def decision(d):
+def decision(d, fields=front_matter):
     """Front matter of the request's last decision message, or None."""
     found = None
     for p in messages(d):
-        fm = front_matter(p)
+        fm = fields(p)
         if fm.get("kind") == "decision":
             found = fm
     return found
