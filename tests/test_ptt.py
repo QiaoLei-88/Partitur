@@ -1304,6 +1304,108 @@ else:
             message(f"{n:04d}-decision.md", f"author: user\nrecorded_by: {integ}\ndecision: {decision}", "I")
             self.status_row(item, f"decided {decision}, not applied", integ, True)
 
+    def test_batched_inbox_baselines_match_snapshot_differences(self):
+        git = lambda *cmd: run("git", "-C", str(self.rec), *cmd).stdout.strip()
+        first = git("rev-parse", "HEAD")
+        directory = self.rec / "pr/open/000001-probe"
+        directory.mkdir(parents=True)
+        request = directory / "0001-request.md"
+        request.write_text("original\n")
+        git("add", "pr")
+        git("commit", "-qm", "request")
+        second = git("rev-parse", "HEAD")
+        request.write_text("different\n")
+        git("commit", "-qam", "edit")
+        third = git("rev-parse", "HEAD")
+        request.write_text("original\n")
+        moved = self.rec / "pr/merged" / directory.name
+        moved.parent.mkdir()
+        directory.rename(moved)
+        git("add", "pr")
+        git("commit", "-qm", "move and restore")
+        module = runpy.run_path(str(self.rec / "bin/ptt"))
+        head = git("rev-parse", "HEAD")
+        baselines = [first, second, third, head, second]
+        actual = module["holder_diffs"](baselines)
+        for base in baselines:
+            before, after = actual[base]
+            key = ("pr", directory.name, request.name)
+            old = module["tree"](base).get(key)
+            new = module["tree"](head)[key]
+            if base == head:
+                self.assertEqual((before, after), ({}, {}))
+            else:
+                self.assertEqual((before.get(key), after[key]), (old, new))
+        self.assertEqual(actual[second][0][key][1], actual[second][1][key][1])
+        self.assertNotEqual(actual[third][0][key][1], actual[third][1][key][1])
+
+    def test_status_uses_recorded_note_time_during_pending_edits(self):
+        note = self.rec / "handoff/notes/old.md"
+        note.parent.mkdir(parents=True)
+        note.write_text("---\nto: designer\n---\nOlder note.\n")
+        stamp = "2020-01-02T03:04:05Z"
+        env = dict(os.environ, GIT_COMMITTER_DATE=stamp)
+        run("git", "-C", str(self.rec), "add", str(note))
+        run("git", "-C", str(self.rec), "commit", "-qm", "legacy note", env=env)
+        run("git", "-C", str(self.rec), "commit", "-q", "--allow-empty", "-m", "empty")
+        note.write_text("---\nto: designer\nupdated: 2030-02-03T04:05:06Z\n---\nChanged.\n")
+        rows = json.loads(self.ptt("status", "--json").stdout)["rows"]
+        self.assertEqual(next(r["since"] for r in rows if r["item"] == "note old.md"), stamp)
+
+    def test_status_time_on_project_sized_records(self):
+        from statistics import median
+        stamp = "2026-01-02T03:04:05Z"
+
+        def event(d, number, kind, fields):
+            (d / f"{number:04}-{kind}.md").write_text(
+                f"---\nevent: {kind}\ndate: {stamp}\n{fields}---\n")
+
+        holders = []
+        for n in range(40):
+            d = self.rec / "tasks/open" / (f"T{n:04}-probe" if n else "T0000-design")
+            d.mkdir(exist_ok=True)
+            (d / "charter.md").write_text("---\nkind: " + ("worker" if n else "design") + "\n---\n")
+            event(d, 1, "release", "")
+            for seq in range(2, 7):
+                event(d, seq, "amend", "by: designer-g1\n")
+            if n < 16:
+                holder = f"worker-T{n:04}" if n else "designer-g1"
+                event(d, 7, "take", f"by: {holder}\nsession_id: S{n}\n")
+                holders.append(holder)
+        for n in range(60):
+            d = self.rec / "pr/open" / f"{n + 1:06}-request"
+            d.mkdir(parents=True)
+            (d / "0001-request.md").write_text(
+                f"---\nkind: request\nauthor: requester\nsession: {holders[n % 16]}\n---\n")
+        run("git", "-C", str(self.rec), "add", "tasks", "pr")
+        run("git", "-C", str(self.rec), "commit", "-qm", "tasks and requests")
+        before_notes = run("git", "-C", str(self.rec), "rev-parse", "HEAD").stdout
+        notes = self.rec / "handoff/notes"
+        notes.mkdir(parents=True)
+        for n in range(20):
+            (notes / f"note-{n}.md").write_text(
+                f"---\nto: T{n % 16:04}\nfrom: user\nupdated: {stamp}\n---\n")
+        run("git", "-C", str(self.rec), "add", ".")
+        run("git", "-C", str(self.rec), "commit", "-qm", "synthetic records")
+        mark = run("git", "-C", str(self.rec), "rev-parse", "HEAD").stdout
+        marks = self.rec / ".git/ptt-inbox"
+        marks.mkdir()
+        for n, name in enumerate(holders):
+            (marks / name).write_text(before_notes if n % 2 else mark)
+        elapsed = []
+        for _ in range(3):
+            start = time.monotonic()
+            state = self.ptt("status", "--json")
+            elapsed.append(time.monotonic() - start)
+            report = json.loads(state.stdout)
+            self.assertEqual((len(report["tasks"]), len(report["requests"]), len(report["holders"])),
+                             (40, 60, 16))
+            self.assertEqual(sum(h["unseen"] for h in report["holders"]), 10)
+            self.assertEqual(sum(r["item"].startswith("note ") for r in report["rows"]), 20)
+        # Three fresh processes on the synthetic records: ~0.25 s median on the
+        # development machine. Allow 1 s for variation in CI and local storage.
+        self.assertLess(median(elapsed), 1.0, f"status wall seconds: {elapsed}")
+
     def test_status_times_each_wait_from_its_record(self):
         def status(as_json):
             cmd = runpy.run_path(str(self.rec / "bin/ptt"))["cmd_status"]
