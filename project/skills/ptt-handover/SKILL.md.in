@@ -55,7 +55,7 @@ commits code, decides for the user, or clears the session.
    - run `<records>/bin/ptt handover NAME`;
    - give the user the lines to type, ready to paste: in Claude Code
      `/clear`, then `/ptt-resume NAME`; in Codex, in a fresh chat,
-     `$ptt-resume NAME`.
+     `$ptt-resume NAME`; in Antigravity, `/clear`, then `/ptt-resume NAME`.
    On deferring, record nothing; take up the named step, within the
    authorization it already has.
 

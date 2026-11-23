@@ -146,7 +146,7 @@ class Repo(unittest.TestCase):
             (in this session (`<tool>`) type `/rename <name>`); a labelled decision
             message still ends with its `ALL1 AtE` line. Claude Code checks its name
             with `ListAgents` before each report and repeats the item until it matches;
-            Codex, which cannot check, gives it once.
+            Codex and Antigravity, which cannot check, give it once.
         """.split())
         paths = ["project/skills/ptt-take/SKILL.md.in",
                  "project/skills/ptt-resume/SKILL.md.in"]

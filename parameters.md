@@ -40,7 +40,7 @@ Changing one of these means changing the tools or skills that use it.
 | Installed version | `<records>/.partitur-version`: the Partitur commit that installed or last updated the project (`partitur <commit>`), the clone it ran from (`source <path>`), and the tools installed (`tools <tool> [<tool>]`) | F12 |
 | Installed manifest | `<records>/.partitur-manifest.json`, format 1: delivered entry kinds, SHA-256 hashes, link targets, tool ownership, version label, and release-notes baseline; update and uninstall use it without old Git history. Skipped local changes retain their previous baseline; project-owned seeded files stay. Legacy installs recover a baseline once from the installing commit in the current or recorded source clone. | F10, F12 |
 | Prompt hooks | `.claude/settings.json` (Claude Code) and `.codex/hooks.json` (Codex, trusted in Codex first) in the workspace root, each running `ptt inbox --quiet`; other settings there are kept | G17 |
-| Session IDs | `PTT_SESSION_ID`, else `CLAUDE_CODE_SESSION_ID`, `CODEX_THREAD_ID`, `CODEX_SESSION_ID`; Codex's hook reads the event's `session_id` | G16 |
+| Session IDs | `PTT_SESSION_ID`, else `CLAUDE_CODE_SESSION_ID`, `CODEX_THREAD_ID`, `CODEX_SESSION_ID`, `ANTIGRAVITY_CONVERSATION_ID`; Codex's hook reads the event's `session_id`; take and resume record the calling tool as `session_tool` | G16 |
 | Handover markers | `<records>/.git/ptt-handover/<holder name>`: left at a quiet point (`ptt handover`), orders the list of `ptt resume` without a name; lapse by events; not committed | G19 |
 | Records lock | `<records>/.git/ptt.lock.d/`: names its owner (machine, process, start); removed only when the owner is known gone (`ptt unlock`) | F11 |
 | Inbox markers | `<records>/.git/ptt-inbox/<holder name>`: the records commit a holder last looked at, moved only by its bound session (or a session without an ID); not committed | G17, G23 |
@@ -81,8 +81,8 @@ uses the same waiting rows as the terminal report and leaves inbox marks
 in place. Additional fields may appear in format 1. Removing a field or
 changing its type or meaning requires a new format number. Tool identifiers
 are open strings. Adding a tool does not change the format number. Current
-identifiers are `claude` and `codex`; `unknown` means the session ID
-does not identify a tool.
+identifiers are `claude`, `codex`, and `agy` (Antigravity); `unknown` means
+neither the records nor the session ID identify a tool.
 
 | Field | Contents |
 | --- | --- |
@@ -92,7 +92,7 @@ does not identify a tool.
 | `ended[]` | Ending events today and the preceding six local calendar dates, with `holder`, `date` (YYYY-MM-DD), `end` (closed, left, freed, cancelled), last live `session_name` and recorded `ended_session_name` (nullable). |
 | `tasks[]` | All tasks with canonical `id`, `slug`, `state`, current `holder` (nullable), and ID lists `depends` and `blocked_by`. |
 | `takeable[]` | `take` argument, next `holder` name and `start` object mapping each permitted tool’s display name to its complete command. In `launch[]`, each entry has a `tool` identifier and `args`, an ordered array of strings after the executable. In the workspace root, run the configured executable for that tool with these arguments unchanged. For example, `{"tool":"codex","args":["$ptt-take 12.1"]}` passes one argument. |
-| `holders[].resume[]` | Arguments to start a fresh session that continues the named holder from the workspace root. Each entry has the same fields as a launch entry. Pass its `args` unchanged to the executable for its `tool`. A task offers its permitted tools, including any restriction from an amendment. The designer and integrator offer all known tools. Claude Code takes `-n`, the session name without its hash, and `/ptt-resume NAME`. Codex takes one argument, `$ptt-resume NAME`. |
+| `holders[].resume[]` | Arguments to start a fresh session that continues the named holder from the workspace root. Each entry has the same fields as a launch entry. Pass its `args` unchanged to the executable for its `tool`. A task offers its permitted tools, including any restriction from an amendment. The designer and integrator offer all known tools. Claude Code takes `-n`, the session name without its hash, and `/ptt-resume NAME`. Codex takes one argument, `$ptt-resume NAME`. Antigravity (`agy`) takes `-i` and `/ptt-resume NAME`. |
 | `requests[]` | Open requests with integer `number`, `title`, recorded `task` and `repo`, protocol `step`, latest message `kind` and `author`, original `requester` and latest recording holder `writer` (nullable). |
 
 `rows[].detail` is null except for a request waiting on the user's review

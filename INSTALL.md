@@ -199,7 +199,8 @@ the hook again.
 
 Sessions bind to holders by session ID: Claude Code's
 `CLAUDE_CODE_SESSION_ID`; in Codex `CODEX_THREAD_ID`, with
-`CODEX_SESSION_ID` as a fallback; `PTT_SESSION_ID` overrides either tool.
+`CODEX_SESSION_ID` as a fallback; Antigravity's
+`ANTIGRAVITY_CONVERSATION_ID`; `PTT_SESSION_ID` overrides any tool.
 A fresh session, chat, or fork continues a holder only with `/ptt-resume
 <holder name>`; the previous session then loses write access through
 `ptt`. Continuing or compacting the same session does not release the

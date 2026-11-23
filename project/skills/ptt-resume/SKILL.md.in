@@ -54,10 +54,11 @@ writes; other work needs AtE (rules file).
    (in this session (`<tool>`) type `/rename <name>`); a labelled decision
    message still ends with its `ALL1 AtE` line. Claude Code checks its name
    with `ListAgents` before each report and repeats the item until it matches;
-   Codex, which cannot check, gives it once.
+   Codex and Antigravity, which cannot check, give it once.
 
-In Claude Code, `/clear` starts a fresh session ID: use `/ptt-resume NAME`
-to continue the holder and reload its handover.
+In Claude Code, `/clear` starts a fresh session ID, and in Antigravity
+`/clear` and `/fork` start a new conversation: use `/ptt-resume NAME` to
+continue the holder and reload its handover.
 
 In Codex invoke this skill as `$ptt-resume`. A fresh chat or fork must
 resume to take over; continuing or compacting the same thread keeps its
