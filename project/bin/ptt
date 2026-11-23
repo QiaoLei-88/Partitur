@@ -2382,6 +2382,8 @@ def status_holders(tasks):
     for name, held, d in live:
         items = set()
         identity = holder_identity(name, held)
+        permitted = "any" if identity["role"] else held[1]["tool"]
+        _, identity["resume"] = start_lines(f"ptt-resume {name}", name, permitted)
         identity["unseen"] = len(news(name, held, inbox_base(name, d), items=items))
         holders.append(identity)
         unread[name] = items

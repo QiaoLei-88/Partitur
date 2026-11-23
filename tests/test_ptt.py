@@ -1237,6 +1237,38 @@ else:
             offer, = (o for o in state["takeable"] if o["take"] == "1.1")
             self.assertEqual([entry["tool"] for entry in offer["launch"]], [tool])
 
+    def test_status_resume_arguments_continue_each_holder(self):
+        (self.rec / "project-code").write_text("prtr\n")
+        designer = self.designer()
+        integrator = self.ptt("take", "integrator").stdout.strip()
+        both = ("claude", "codex")
+        expected = {designer: ("prtr-dsgn-g1", both), integrator: ("prtr-intg-1", both)}
+        for index, tool in enumerate(("any", "claude", "codex"), 1):
+            task = self.task(f"task-{index}", designer, kind="worker")
+            holder = self.ptt("take", task, session=f"old-{index}").stdout.strip()
+            if tool != "any":
+                self.ptt("amend", task, "--as", designer, "--text", "change permitted tool",
+                         "--tool", tool)
+            expected[holder] = (f"prtr-wrkr-t{index}", both if tool == "any" else (tool,))
+
+        state = json.loads(self.ptt("status", "--json").stdout)
+        offers = {h["name"]: h["resume"] for h in state["holders"]}
+        self.assertEqual(offers.keys(), expected.keys())
+        for holder, (name, tools) in expected.items():
+            self.assertEqual([entry["tool"] for entry in offers[holder]], list(tools))
+            for entry in offers[holder]:
+                tool = entry["tool"]
+                with self.subTest(holder=holder, tool=tool):
+                    run(str(self.codex), *entry["args"], cwd=self.root)
+                    received = self.queue_calls()[-1]
+                    command = f"ptt-resume {holder}"
+                    args = ["-n", name, f"/{command}"] if tool == "claude" else [f"${command}"]
+                    self.assertEqual(received, args)
+                    session = f"fresh-{tool}-{holder}"
+                    _, target = received[-1].split()
+                    self.ptt("resume", target, session=session)
+                    self.assertIn("session: this one", self.ptt("whoami", holder, session=session).stdout)
+
     def test_status_supervision_notes_and_take_offers(self):
         d = self.ptt("take", "designer", session="D").stdout.strip()
         n = self.task("one", d)

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `ptt status --json` includes `holders[].resume[]` with arguments for
+  starting a fresh session for each holder in a permitted tool.
 - `ptt status` shows how long each step has waited. In JSON format 1,
   `rows[].since` and `requests[].since` give the UTC start time, or
   `null` when no recorded event gives a start.
