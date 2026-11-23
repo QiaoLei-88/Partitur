@@ -172,7 +172,7 @@ import subprocess
 import sys
 import time
 from contextlib import contextmanager
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 REC = Path(__file__).resolve().parent.parent
@@ -687,7 +687,7 @@ def raw_info(place, d):
                 depends=parse_ids(charter.get("depends", "")),
                 state="ready" if number == ROOT else "draft", holder=None, last_holder=None,
                 takes=0, sessions=[],
-                leave_request=None, done=None, amended=[])
+                leave_request=None, done=None, amended=[], ready_changes={}, close_event=None)
     for e in events(d):
         k = e["kind"]
         if k == "release":
@@ -696,7 +696,10 @@ def raw_info(place, d):
             if "tool" in e:
                 info["tool"] = e["tool"]
             if "depends" in e:
-                info["depends"] = parse_ids(e["depends"])
+                deps = parse_ids(e["depends"])
+                if info["state"] == "ready" and info["ready_changes"] and deps != info["depends"]:
+                    info["ready_changes"][e["path"]] = set(deps)
+                info["depends"] = deps
             if info["holder"]:
                 info["amended"].append(e["path"].name)
         elif k == "adopt":
@@ -720,6 +723,10 @@ def raw_info(place, d):
             info.update(state="closed" if k == "close" else "cancelled",
                         last_holder=info["holder"], holder=None, leave_request=None,
                         sessions=[])
+            if k == "close":
+                info["close_event"] = e["path"]
+        if k in ("release", "leave"):
+            info["ready_changes"] = {e["path"]: set(info["depends"])}
     return info
 
 
@@ -2243,14 +2250,47 @@ def open_requests():
     return result
 
 
+def ready_event(changes, close_events):
+    """First event of the current uninterrupted wait to be taken."""
+    if not changes:
+        return None
+    dependencies = set().union(*changes.values())
+    if not dependencies:
+        return next(iter(changes))
+    closes = {close_events[n]: n for n in dependencies if n in close_events}
+    paths = [str(p.relative_to(REC)) for p in (*changes, *closes)]
+    # Commit order decides readiness even when clocks tie or go backwards.
+    history = git("log", "--reverse", "--topo-order", "--no-renames", "--diff-filter=A",
+                  "--format=%x00", "--name-only", "--", *paths).stdout
+    closed = set()
+    required = None
+    start = None
+    for commit in history.split("\0"):
+        files = commit.strip().splitlines()
+        if not files:
+            continue
+        for name in files:
+            path = REC / name
+            if path in changes:
+                required = changes[path]
+            else:
+                closed.add(closes[path])
+        if required is None or not required <= closed:
+            start = None
+        elif start is None:
+            start = path
+    return start
+
+
 def waiting_rows(tasks, requests):
     """Actionable steps. The event key matches the inbox item across directory moves."""
     now = time.time()
     by_number = {i["number"]: i["holder"] for i in tasks}
+    close_events = {i["number"]: i["close_event"] for i in tasks if i["close_event"]}
     integrator = role_state("integrator")[0]
 
-    def row(item, step, actor, event=None, report=None, detail=None):
-        return dict(item=item, step=step, actor=actor, event=event,
+    def row(item, step, actor, path=None, event=None, report=None, detail=None):
+        return dict(item=item, step=step, actor=actor, path=path, event=event,
                     report=report, detail=detail or f"{item}: {step}")
 
     for directory, r in requests:
@@ -2259,7 +2299,8 @@ def waiting_rows(tasks, requests):
             tag += f" ({short_task(r['task'][1:])})"
         actor = {"integrator": integrator or "integrator", "requester": r["requester"],
                  "user": "user"}.get(r["actor"]) or "unknown"
-        yield row(tag, r["step"], actor, ("pr", directory.name, r["message"]))
+        yield row(tag, r["step"], actor, directory / r["message"],
+                  ("pr", directory.name, r["message"]))
 
     if integrator:
         step = inactive_step(integrator, last_write(integrator), now)
@@ -2271,7 +2312,7 @@ def waiting_rows(tasks, requests):
                 break
             if e["kind"] in ("done", "leave-request"):
                 kind = "done report" if e["kind"] == "done" else "leave request"
-                yield row(f"integrator {kind}", "awaiting supervisor decision", "user",
+                yield row(f"integrator {kind}", "awaiting supervisor decision", "user", e["path"],
                           report=(integrator, kind))
                 break
 
@@ -2280,15 +2321,16 @@ def waiting_rows(tasks, requests):
         tag = short_task(number)
         for kind, step, path in supervision_items(i, now):
             event = ("tasks", directory, path.name) if path else None
-            yield row(f"{tag} {kind}", step, supervisor(number) or "user", event,
+            yield row(f"{tag} {kind}", step, supervisor(number) or "user", path, event,
                       report=(holder, kind) if path else None)
         if i["state"] == "ready":
-            yield row(tag, f"ready to take ({i['slug']})", "user")
+            yield row(tag, f"ready to take ({i['slug']})", "user",
+                      ready_event(i["ready_changes"], close_events))
         if not holder:
             continue
         for f in i["amended"]:
             detail = f"amended since your take: {f}; read it with `ptt show {tid(number)}`"
-            yield row(f"{tag} amendment {int(f[:4])}", "awaiting adoption", holder,
+            yield row(f"{tag} amendment {int(f[:4])}", "awaiting adoption", holder, i["dir"] / f,
                       ("tasks", directory, f), detail=detail)
 
     for area, _, f in sorted(tree("HEAD")):
@@ -2307,7 +2349,7 @@ def waiting_rows(tasks, requests):
         actor = name or ("integrator" if to == "integrator" else tid(to))
         detail = (f"a note to you: handoff/notes/{f}{unaddressed(f)}; once read and "
                   "any outcome recorded where it belongs, delete it (rm, then ptt record)")
-        yield row(f"note {f}", "read the note", actor, (area, "", f), detail=detail)
+        yield row(f"note {f}", "read the note", actor, path, (area, "", f), detail=detail)
 
 
 def holder_identity(name, held):
@@ -2341,12 +2383,25 @@ def status_holders(tasks):
     return holders, unread
 
 
+def record_since(path):
+    # Numbered events start with their creation. A revised note is new inbox work.
+    change = "AM" if path.parent == REC / "handoff/notes" else "A"
+    stamp = git("--literal-pathspecs", "log", "-1", "--no-renames", f"--diff-filter={change}",
+                "--format=%ct", "--", str(path.relative_to(REC))).stdout.strip()
+    if stamp:
+        return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(int(stamp)))
+
+
 def project_status():
     tasks, requests = infos(), open_requests()
     holders, unread = status_holders(tasks)
     by_name = {h["name"]: h for h in holders}
     rows = []
+    since = {}
     for r in waiting_rows(tasks, requests):
+        path = r["path"]
+        if path and path not in since:
+            since[path] = record_since(path)
         actor, event = r["actor"], r["event"]
         seen = event not in unread[actor] if actor in unread and event else None
         carry = carry_command = None
@@ -2356,7 +2411,7 @@ def project_status():
             carry = carry_line(actor, h["session_name"], tool)
             carry_command = dict(tool=tool, text=INBOX_COMMANDS.get(tool))
         rows.append(dict(item=r["item"], step=r["step"], actor=actor, seen=seen,
-                         carry=carry, carry_command=carry_command))
+                         since=since.get(path), carry=carry, carry_command=carry_command))
     rows.sort(key=lambda r: (r["actor"] != "user", r["actor"]))
 
     takeable = []
@@ -2378,8 +2433,21 @@ def project_status():
                             blocked_by=list(map(tid, i.get("blocked_by", [])))) for i in tasks],
                 takeable=takeable, requests=[dict(number=int(d.name[:6]), title=r["title"],
                     task=r["task"], repo=r["repo"], step=r["step"], kind=r["kind"],
-                    author=r["author"], requester=r["requester"], writer=r["writer"])
+                    author=r["author"], requester=r["requester"], writer=r["writer"],
+                    since=since[d / r["message"]])
                     for d, r in requests])
+
+
+def wait_duration(since, now):
+    if since is None:
+        return ""
+    start = datetime.strptime(since, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    minutes = max(0, int(now - start.timestamp()) // 60)
+    if minutes >= 1440:
+        return f" for {minutes // 1440}d"
+    if minutes >= 60:
+        return f" for {minutes // 60}h"
+    return f" for {minutes}m"
 
 
 def cmd_status(a):
@@ -2390,13 +2458,14 @@ def cmd_status(a):
     print("Waiting on the user")
     if not any(r["actor"] == "user" for r in state["rows"]):
         print("  none")
+    now = time.time()
     actor = "user"
     for r in state["rows"]:
         if r["actor"] != actor:
             actor = r["actor"]
             print(f"Waiting on {actor}")
         seen = {True: "seen", False: "unseen", None: "no inbox mark for this step"}[r["seen"]]
-        print(f"  {r['item']}: {r['step']} ({seen})")
+        print(f"  {r['item']}: {r['step']} ({seen}){wait_duration(r['since'], now)}")
         if r["carry"]:
             print(f"    {r['carry']}")
     print("Flow")

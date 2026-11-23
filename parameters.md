@@ -78,6 +78,16 @@ does not identify a tool.
 | `takeable[]` | `take` argument, next `holder` name and `start` object mapping each permitted tool’s display name to its complete command. In `launch[]`, each entry has a `tool` identifier and `args`, an ordered array of strings after the executable. In the workspace root, run the configured executable for that tool with these arguments unchanged. For example, `{"tool":"codex","args":["$ptt-take 12.1"]}` passes one argument. |
 | `requests[]` | Open requests with integer `number`, `title`, recorded `task` and `repo`, protocol `step`, latest message `kind` and `author`, original `requester` and latest recording holder `writer` (nullable). |
 
+`rows[].since` is the UTC commit time of the records event that started the
+current step, in ISO 8601 (for example, `2026-11-22T09:30:00Z`). For a
+request it is the commit of the latest message, also returned in
+`requests[].since`. A note uses the commit of its current version. A
+ready task waits from release or return by its holder, or from the closure
+or dependency amendment that made it eligible. A missing event or a file
+with no recorded commit gives `null`. Inactivity
+alone has no event. The terminal appends the elapsed time for a known
+start, in whole minutes, hours or days (for example, `for 2h`).
+
 ## Project choices with a default
 
 Set in the rules file's "Project Rules" to differ.

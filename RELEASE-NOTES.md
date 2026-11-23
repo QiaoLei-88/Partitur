@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `ptt status` shows how long each step has waited. In JSON format 1,
+  `rows[].since` and `requests[].since` give the UTC start time, or
+  `null` when no recorded event gives a start.
 - New requests record the author's response before the review decision.
   Unmarked requests keep their earlier timing.
 - Claude Code batches idle nudges per target and reports each send in one line.
