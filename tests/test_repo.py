@@ -205,7 +205,9 @@ class Repo(unittest.TestCase):
             return " ".join(ROOT.joinpath(*parts).read_text().split())
         rules = text("templates", "rules.md")
         self.assertIn("right after its question line, never after another numbered list", rules)
-        self.assertIn("A number that is not an option means the user may have seen another rendering", rules)
+        self.assertIn("An answer that is not an option (a number, a label, a bare number when "
+                      "labels were shown), or an option 1 the user saw that is not the "
+                      "recommendation, means the user may have seen another rendering", rules)
         flow = text("flows", "authorization.md")
         self.assertIn("The list follows its question line directly, never another numbered list", flow)
         self.assertIn("A number that is not an option means the user may have seen another rendering", flow)
@@ -290,34 +292,34 @@ class Repo(unittest.TestCase):
         """T0021 amendment 0003: preserve the full agreed reporting rule."""
         rules = " ".join((ROOT / "templates/rules.md").read_text().split())
         expected = " ".join("""
-            - Report to the user one topic at a time, concise and to the point:
-              cut words, never parts. Read a change before reporting it. Start
-              with an overview: one line per topic, about 20 to 30 Chinese
-              characters or 15 English words, saying what happened and who acts
-              next (`PR 24 merged into master; T13 to send its done report`),
-              never only that something changed; mark the topic now taken up.
-              Then take up that topic alone: its goal in one line; where it
-              stands; and the user's part, one of three:
-              - None: say why, and who drives the work now.
-              - An action, only for what this session cannot do itself (typing in another
-                session, `/clear`, `/rename`, `/ptt-take`, a terminal it cannot reach):
-                where, and the exact text ready to paste (in session `<name>` (`<tool>`) type
-                `<command>`; in a terminal in `<directory>` run `<command>`), checked against
-                the command's own arguments; without such text, the steps and what to check.
-              - Records this session can write (its own request, reply, close, note, or
-                several at once) are a decision naming the records, carried out on AtE by
-                following each command's skill; never a command for the user to type.
-              - A decision: first its conflict, two sides (X against Y), wording
-                or behaviour, apart from the background; then the options that
-                resolve it, each with its cost and gain, as its own decision
-                list. The next topic follows the user's answer.
+            - Report to the user one topic at a time, concise and to the
+            point: cut words, never parts. Read a change before reporting it.
+            Start with an overview, one line per topic (about 20 to 30 Chinese
+            characters or 15 English words) saying what happened and who acts
+            next (`PR 24 merged into master; T13 to send its done report`),
+            never only that something changed; mark the topic taken up. Then
+            that topic alone: its goal in one line, where it stands, and the
+            user's part, one of:
+              - None: why, and who drives the work now.
+              - An action, only for what this session cannot do itself (typing
+                in another session, `/clear`, `/rename`, `/ptt-take`, a
+                terminal it cannot reach): where, and the exact text ready to
+                paste (in session `<name>` (`<tool>`) type `<command>`; in a
+                terminal in `<directory>` run `<command>`), checked against
+                the command's own arguments; without such text, the steps and
+                what to check. Records this session can write are a decision
+                (above), never a command for the user to type.
+              - A decision: first its conflict, two sides (X against Y),
+                wording or behaviour, apart from the background; then the
+                options resolving it, each with its cost and gain, as its own
+                decision list. The next topic follows the user's answer.
 
               Use short IDs without leading zeros (`PR 24`, `T13`), name a
               request with its task (`PR 29 (T18)`), and name every subject;
               no pronoun without a clear antecedent.
         """.split())
-        self.assertIn(expected + " - When the user must decide,", rules)
-        action = expected[expected.index("- An action,"):expected.index(" - A decision:")]
+        self.assertIn(expected + " - A decision list comes right after its question line,", rules)
+        action = expected[expected.index("- An action,"):expected.index(" Records this session can write")]
         for name in ("ptt-take", "ptt-resume"):
             skill = ROOT / "project/skills" / name / "SKILL.md.in"
             self.assertIn(action, " ".join(skill.read_text().split()), name)
@@ -387,25 +389,24 @@ class Repo(unittest.TestCase):
             return " ".join(ROOT.joinpath(*parts).read_text().split())
         rules = text("templates", "rules.md")
         expected = " ".join("""
-            Commits are atomic: each commit is one logical change, complete and
-            minimal. Complete: everything the change needs is in the commit,
-            including its tests and documentation, and nothing of it lies in
-            another commit. Minimal: the commit holds no other change that
-            stands on its own, even one serving the same feature (for example, a
-            refactoring the feature needs is its own commit, before the
-            feature). A request's history records these changes, not how the
-            work went. A commit that breaks completeness is folded into the
-            commit it belongs to; such commits include, but are not limited to:
-            a fixup, work in progress, a revert, a later commit changing what an
-            earlier commit of the same branch introduced, and a document entry
-            added per step instead of one entry for the result. A commit that
-            breaks minimality is split. When in doubt, keep commits separate:
-            folding them later is easier than splitting one. Check the content
-            of the commits, not only the files they touch (`git log -p
-            <main>..HEAD`). Inspect status, staged changes, and whitespace before
-            committing.
+            Commits are atomic: each is one logical change, complete and
+            minimal. Complete: everything the change needs, its tests and
+            documentation included, is in it, and nothing of it lies in
+            another commit. Minimal: it holds no other change that stands on
+            its own, even one serving the same feature (a refactoring the
+            feature needs is its own commit, before the feature). A request's
+            history records these changes, not how the work went: a fixup,
+            work in progress, a revert, a later commit changing what an
+            earlier commit of the branch introduced, a per-step document
+            entry, and the like are folded into the commit they belong to; a
+            commit holding more than one change is split. When in doubt, keep
+            commits separate: folding later is easier than splitting. Check
+            the commits' content (`git log -p <main>..HEAD`), not only their
+            files, and status, staged changes, and whitespace before
+            committing. No `Co-Authored-By` or other AI attribution in commit,
+            merge, or request texts.
         """.split())
-        self.assertEqual(rules.split("- Commits are atomic: ")[1].split(" - ")[0],
+        self.assertEqual(rules.split("- Commits are atomic: ")[1].split(" ## ")[0],
                          expected.removeprefix("Commits are atomic: "))
         submit = text("project", "skills", "ptt-pr-submit", "SKILL.md.in")
         self.assertIn("and its history atomic (rules file; `git log -p <main>..HEAD`)", submit)
@@ -536,7 +537,7 @@ class Repo(unittest.TestCase):
         def text(*parts):
             return " ".join(ROOT.joinpath(*parts).read_text().split())
         self.assertIn("A decision that overrides a required review comment names the "
-                      "comment ID and the user's reason. Ask the user for a missing "
+                      "comment ID and the user's reason; ask the user for a missing "
                       "reason before recording or carrying out the decision.",
                       text("templates", "rules.md"))
         review = text("project", "skills", "ptt-pr-review", "SKILL.md.in")
