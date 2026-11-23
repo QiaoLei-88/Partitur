@@ -72,7 +72,8 @@ With the offer the session leaves a handover (`ptt handover <name>`), a
 local marker, not a record. The user's `/clear`, or a new session, is
 approval of the offer; ignoring it means continue. Clearing does not
 release the holder. In Claude Code, `/clear` starts a fresh session ID; in
-Codex, so does a fresh chat or fork. The fresh session continues with
+Codex, so does a fresh chat or fork, and in Antigravity `/clear` or `/fork`
+(resuming a conversation by ID keeps it). The fresh session continues with
 `/ptt-resume <name>` (`$ptt-resume <name>` in Codex): only a named resume
 binds, so continuing is always the user's explicit instruction. Without a
 name, `ptt resume` only lists the holders, those with a handover first,
@@ -114,7 +115,8 @@ Claude Code it gives the reason: "So that automatic messages reach this
 session, rename it: /rename <name>"; a session not renamed gets no nudges,
 since `ListAgents` does not list it by that name. In Codex, which receives
 nudges by its recorded UUID, it only shows the name: `/rename <name>`
-(Codex's `/rename` takes the name inline, as its source shows). Renaming stays the
+(Codex's `/rename` takes the name inline, as its source shows); so it does in
+Antigravity, which gets `carry:` lines instead of nudges. Renaming stays the
 user's act: `ptt` can neither see nor set a session's name. The name
 is chosen once and never recomputed; `ptt who` and `ptt whoami` show it. It
 is `<project>-<holder>-<hash>`, lowercase:
@@ -152,13 +154,17 @@ it *(Adopted, G22)*:
 to take it in a new session, in <workspace root>:
   Claude Code: claude -n prtr-wrkr-t10 "/ptt-take 10"
   Codex: codex '$ptt-take 10'
+  Antigravity: agy -i "/ptt-take 10"
 ```
 
 In Claude Code, `-n` gives the new session its session name without the
 hash, the part known before the take; the take then prints the full name
 and its `/rename` line. Codex cannot name a session at start (no such
 option), so its line only takes; its prompt names the skill as `$ptt-take`
-in single quotes, so that the shell leaves the `$` alone. A blocked task
+in single quotes, so that the shell leaves the `$` alone. Antigravity's
+line only takes too, and runs the skill only in a workspace the user has
+trusted in Antigravity before; in an untrusted one, the first turn after
+the trust prompt runs without the workspace's skills. A blocked task
 gets no lines until it can be taken. A task restricted by `tool:` prints
 only that tool's line; `any` or an absent field prints both.
 
@@ -197,8 +203,10 @@ The inbox rules stay the one source of what is news:
    `status.md` update gets none. Between Claude Code sessions a `nudge:`
    line gives the holder's recorded session name, tool, and text to send:
    "new in your inbox (records <commit>); run `ptt inbox <holder>`".
-   The tool is inferred from the recorded session ID: UUIDv4 is Claude
-   Code, UUIDv7 is Codex, other or missing IDs are unknown. Targets outside
+   The tool is the one `take` or `resume` recorded (`session_tool`); for
+   events without it, written before it, the tool is inferred from the
+   recorded session ID: UUIDv4 is Claude Code, UUIDv7 is Codex, other or
+   missing IDs are unknown. Targets outside
    the routes below get a `carry:` line: in session `<name>` (`<tool>`) type `/ptt-inbox`
    or `$ptt-inbox`. Without a recorded name it gives the holder and
    "no session name"; an unknown tool gets both commands. This applies to

@@ -6,7 +6,7 @@ Partitur 是乐曲的总谱：每个声部都写在其中，演奏者各自照�
 演奏者可以更换，乐谱始终保留。
 
 Partitur 是一种由一个人和多个 AI 代理会话共同开展软件项目的方法，
-支持 Claude Code、Codex，或两者同时使用。没有它时，会话一结束就忘了交代过的事，
+支持 Claude Code、Codex、Antigravity，或混合使用。没有它时，会话一结束就忘了交代过的事，
 两个会话会改同一个文件，事后也说不清谁同意过什么。有了它，每个会话只担一个角色，
 需要的信息都保存在文件和 Git 中，而不是留在对话里；任何改动都要经过审查和你的决定，
 才能进入主分支。任何会话都可以随时结束，接替的会话根据记录继续工作。
@@ -44,8 +44,10 @@ flowchart LR
 
 ## 开始
 
-环境要求：Git 2.28 或更高版本、Python 3.8 或更高版本，以及 Claude Code、Codex
-或两者；系统为 Linux 或 macOS（Windows 上使用 WSL）。
+环境要求：Git 2.28 或更高版本、Python 3.8 或更高版本，以及 Claude Code、Codex、
+Antigravity 中的一个或几个；系统为 Linux 或 macOS（Windows 上使用 WSL）。
+在 Antigravity 中，先在工作区根目录启动一次 `agy` 并信任该目录，再使用 `ptt`
+打印的启动行。
 
 1. **安装。** 在项目的*工作区根目录*（存放各代码仓库检出的目录）启动一个会话，
    对它说：“Install Partitur for this project from
@@ -90,7 +92,8 @@ flowchart LR
 | 清理已合并的分支 | 集成者 | `/ptt-pr-cleanup` |
 | 释放磁盘空间：自己的运行记录和临时目录 | 任何持有者 | `/ptt-disk` |
 
-在 Codex 中，命令以 `$` 开头，而不是 `/`。表格未覆盖的内容可以直接问会话：
+在 Codex 中，命令以 `$` 开头，而不是 `/`；Antigravity 用 `/`。Antigravity
+会话收不到自动提醒（nudge），请转交其他会话打印的 `carry:` 行。表格未覆盖的内容可以直接问会话：
 它会阅读 Partitur 的文档并解释，例如“如何退出一个任务？”或“集成者做什么？”。
 
 `/ptt-pr-review all` 按合并顺序选取每个仓库的首个待审请求，

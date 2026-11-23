@@ -23,7 +23,8 @@ takes, approves recording it (an AtE does not); the work itself needs AtE
    tool binds it to this session where the agent tool gives a session ID;
    one session holds one role or task. In Claude Code, `/clear` starts a
    fresh session ID: continue with `/ptt-resume <name>`. In Codex, a fresh
-   chat or fork continues with `$ptt-resume <name>`. Continue by resuming,
+   chat or fork continues with `$ptt-resume <name>`; in Antigravity,
+   `/clear` and `/fork` start a new conversation: `/ptt-resume <name>`. Continue by resuming,
    not by taking again. A different session ID cannot write as the bound
    holder until it has resumed; continuing the same ID keeps the binding.
    The tool also prints the session's name (`session name:`) and the line
@@ -72,7 +73,7 @@ takes, approves recording it (an AtE does not); the work itself needs AtE
    (in this session (`<tool>`) type `/rename <name>`); a labelled decision
    message still ends with its `ALL1 AtE` line. Claude Code checks its name
    with `ListAgents` before each report and repeats the item until it matches;
-   Codex, which cannot check, gives it once.
+   Codex and Antigravity, which cannot check, give it once.
    Introduce any decision options with their own question line (rules file).
 5. If the tool notes that `T0000` is not filled in (a project just set up,
    or a placeholder left since), find what exists: earlier handover files

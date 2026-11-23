@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Install Partitur for Claude Code, Codex, or both, for a user or a project.
+"""Install Partitur for Claude Code, Codex, Antigravity, or several, for a user or a project.
 
 Usage:
-  install [--tool {auto,claude,codex,all}] --scope user [--uninstall]
-  install [--tool {auto,claude,codex,all}] --scope project [PROJECT]
+  install [--tool {auto,claude,codex,agy,all}] --scope user [--uninstall]
+  install [--tool {auto,claude,codex,agy,all}] --scope project [PROJECT]
           [--update | --uninstall] [--force [--backup-to PATH]] [--merge-rules]
           [--name NAME] [--records DIR] [--branch MAIN]
           [--repo NAME:CHECKOUT:MAIN ...] [--add-repo NAME:CHECKOUT:MAIN ...]
@@ -33,7 +33,8 @@ Bootstrap
 
 --scope user
   Links this repository as the skill `partitur` in the user's skill
-  directories: ~/.claude/skills (Claude Code) and ~/.agents/skills (Codex).
+  directories: ~/.claude/skills (Claude Code), ~/.agents/skills (Codex), and
+  ~/.gemini/config/skills (Antigravity).
   Every session of this user can then find Partitur in any project.
   Command templates are named SKILL.md.in; only their installed SKILL.md
   files are discoverable as command skills.
@@ -63,8 +64,16 @@ Bootstrap
     Codex:        AGENTS.md -> <records>/PROJECT-RULES.md, .agents/skills/<skill>, and
                   .codex/hooks.json running `ptt inbox --quiet --hook`
                   (review and trust it in Codex before it runs)
+    Antigravity:  AGENTS.md and .agents/skills/<skill>, shared with Codex, and in
+                  .agents/hooks.json the named hook "partitur-inbox", a
+                  PreInvocation hook running `../<records>/bin/ptt inbox --quiet
+                  --hook` (relative to .agents/, where Antigravity runs it);
+                  other named hooks there are kept
   where <skill> is each ptt-* skill, and the `partitur` entry skill
-  unless the user scope already links it for that tool.
+  unless the user scope already links it for every tool reading that
+  directory. A shared entry stays while another installed tool uses it.
+  Antigravity reads only the first 24,000 bytes of a rules file; install
+  warns when the rules file is longer.
   The name defaults to the directory's name and <records> to `workspace`.
   The repository table (<records>/pr/repos) starts with every Git checkout
   directly in PROJECT (name = directory, main branch = its checked-out
@@ -83,8 +92,10 @@ Bootstrap
 
 --tool auto (the default) installs for the agent tools found on this machine:
 Claude Code if the `claude` command or ~/.claude exists, Codex if the `codex`
-command or ~/.codex exists. It reports what it found, and stops if it finds
-neither; --tool claude, codex, or all chooses explicitly. That holds for a
+command or ~/.codex exists, Antigravity if the `agy` command or one of
+~/.gemini/antigravity, ~/.gemini/antigravity-cli, ~/.gemini/antigravity-ide
+exists (not ~/.gemini alone). It reports what it found, and stops if it finds
+none; --tool claude, codex, agy, or all chooses explicitly. That holds for a
 project's first install; the tools installed are recorded in the stamp
 (below), and every later run (install, --update, --uninstall) uses them,
 plus any --tool names, wherever it runs: a workspace may be shared with a
@@ -164,7 +175,23 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent.parent
 URL = "https://github.com/QiaoLei-88/Partitur"
-TOOLS = {"claude": ("CLAUDE.md", ".claude"), "codex": ("AGENTS.md", ".agents")}
+# Each agent tool: display name, rules entry in the workspace root, skill
+# directory in the workspace root and under the user's home, prompt hook file,
+# and what shows it is on this machine (commands on PATH, directories under home).
+TOOLS = {
+    "claude": dict(name="Claude Code", entry="CLAUDE.md", workspace=".claude", user=".claude",
+                   hook=".claude/settings.json", commands=("claude",), homes=(".claude",)),
+    "codex": dict(name="Codex", entry="AGENTS.md", workspace=".agents", user=".agents",
+                  hook=".codex/hooks.json", commands=("codex",), homes=(".codex",)),
+    # Antigravity (CLI, app, IDE) shares Codex's rules entry and workspace skills.
+    "agy": dict(name="Antigravity", entry="AGENTS.md", workspace=".agents",
+                user=".gemini/config", hook=".agents/hooks.json", commands=("agy",),
+                homes=(".gemini/antigravity", ".gemini/antigravity-cli",
+                       ".gemini/antigravity-ide")),
+}
+NAMED_HOOK = TOOLS["agy"]["hook"]  # hooks.json of named hooks; Partitur's is NAMED_KEY
+NAMED_KEY = "partitur-inbox"
+AGY_RULES_LIMIT = 24000            # Antigravity reads only this much of a rules file
 RULES = "PROJECT-RULES.md"
 LEGACY_RULES = "CLAUDE.md"         # the rules file's name in the records before RULES
 
@@ -448,6 +475,75 @@ def remove_hook(root, rel, e, opts, report):
     return True
 
 
+def read_named(path):
+    """A hooks.json of named hooks, {} if absent, None if unreadable."""
+    if not path.exists():
+        return {}
+    try:
+        data = json.loads(path.read_text() or "{}")
+    except ValueError:
+        return None
+    if not isinstance(data, dict) or not isinstance(data.get(NAMED_KEY, {}), dict):
+        return None
+    return data
+
+
+def apply_named_hook(root, rel, e, before, opts, report):
+    """Partitur's named hook in a hooks.json; the other named hooks stay."""
+    path = root / rel
+    want = json.loads(e["data"])
+    data = read_named(path)
+    if data is None:
+        report("not merged", path, f"invalid hooks file; add the hook {NAMED_KEY!r} by hand: "
+               + json.dumps(want))
+        return
+    existed, ours = path.exists(), data.get(NAMED_KEY)
+    if ours == want:
+        report("kept", path, "Partitur's prompt hook")
+        return
+    untouched = ours is None or (before is not None and before["sha"] == sha(json.dumps(ours)))
+    if ours is not None and not (opts.update and (untouched or opts.force)):
+        report("outdated" if untouched else "modified", path, "Partitur's prompt hook; "
+               + ("--update replaces it" if untouched else "--update --force replaces it"))
+        return
+    if ours is not None and not untouched:
+        backup(path, root, opts, report)
+    data[NAMED_KEY] = want
+    write_settings(path, data)
+    report("updated" if ours is not None else "merged" if existed else "created", path,
+           "Partitur's prompt hook")
+
+
+def remove_named_hook(root, rel, e, opts, report):
+    path = root / rel
+    data = read_named(path)
+    if data is None:
+        report("not merged", path, "invalid hooks file; left alone")
+        return False
+    if NAMED_KEY not in data:
+        return True
+    if sha(json.dumps(data[NAMED_KEY])) != e["sha"]:
+        if not opts.force:
+            report("modified", path, "Partitur's prompt hook; kept (--force removes it)")
+            return False
+        backup(path, root, opts, report)
+    del data[NAMED_KEY]
+    if data:
+        write_settings(path, data)
+        report("removed", path, "Partitur's prompt hook; the other hooks stay")
+    else:
+        path.unlink()
+        report("removed", path)
+        prune(path.parent, root)
+    return True
+
+
+def hook_unreadable(root, tool):
+    """Whether `tool`'s hook file exists but cannot be read."""
+    path = root / TOOLS[tool]["hook"]
+    return (read_named(path) if TOOLS[tool]["hook"] == NAMED_HOOK else read_settings(path)) is None
+
+
 def backup(path, root, opts, report):
     """Copy path into the backup directory before a forced change."""
     if not path.exists() or path.is_symlink():
@@ -506,7 +602,8 @@ def apply(root, plan, old, opts, report):
             apply_rules(root, rel, e, before, opts, report)
             continue
         if e["kind"] == "hook":
-            apply_hook(root, rel, e, before, opts, report)
+            (apply_named_hook if rel == NAMED_HOOK else apply_hook)(root, rel, e, before, opts,
+                                                                    report)
             continue
         if e["kind"] == "link":
             if path.is_symlink() and os.readlink(path) == e["target"]:
@@ -599,7 +696,8 @@ def remove_entry(root, rel, e, opts, report):
         report("removed", path, "Partitur's rules block; the project's rules stay")
         return False
     if e["kind"] == "hook":
-        return remove_hook(root, rel, e, opts, report)
+        return (remove_named_hook if rel == NAMED_HOOK else remove_hook)(root, rel, e, opts,
+                                                                         report)
     if e["kind"] == "link":
         if path.is_symlink() and os.readlink(path) == e["target"]:
             path.unlink()
@@ -652,7 +750,7 @@ def detect(root, rec):
 def scope_user(a, report):
     """The user scope keeps no stamp: its installed sides are the `partitur`
     links to a Partitur clone in the user's skill directories."""
-    links = {t: Path.home() / d / "skills" / "partitur" for t, (_, d) in TOOLS.items()}
+    links = {t: user_link(t) for t in TOOLS}
     present = [t for t, link in links.items()
                if link.is_symlink() and is_partitur(link.parent / os.readlink(link))]
     if a.uninstall:
@@ -735,25 +833,30 @@ def project_plan(a, tools, repos, name, src, quiet=False, clone=None):
         if src.has(policy):
             add(f"{R}/skills/{skill}/agents/openai.yaml", "maintained", src.read(policy))
     for tool in tools:
-        shared = set(plan)
-        entry, tool_dir = TOOLS[tool]
-        plan[entry] = dict(kind="link", target=rules)
+        shared = set(plan)       # entries of an earlier tool sharing them keep its tag
+        entry, tool_dir = TOOLS[tool]["entry"], TOOLS[tool]["workspace"]
+        plan.setdefault(entry, dict(kind="link", target=rules))
         for skill in skills:
-            plan[f"{tool_dir}/skills/{skill}"] = dict(kind="link",
-                                                      target=f"../../{R}/skills/{skill}")
-        if (Path.home() / tool_dir / "skills" / "partitur").exists():
-            if not quiet:
-                print(f"skipped    {tool_dir}/skills/partitur (linked for the user already)")
-        else:
-            plan[f"{tool_dir}/skills/partitur"] = dict(kind="link", target=clone or str(HERE))
+            plan.setdefault(f"{tool_dir}/skills/{skill}",
+                            dict(kind="link", target=f"../../{R}/skills/{skill}"))
+        if needs_project_link(tool_dir, tools):
+            plan.setdefault(f"{tool_dir}/skills/partitur",
+                            dict(kind="link", target=clone or str(HERE)))
+        elif not quiet and tool == next(t for t in tools if TOOLS[t]["workspace"] == tool_dir):
+            print(f"skipped    {tool_dir}/skills/partitur (linked for the user already)")
         if tool == "claude" and b"def cmd_inbox" in src.read("project/bin/ptt"):
             hook = {"hooks": [{"type": "command",
                                "command": f'"$CLAUDE_PROJECT_DIR"/{R}/bin/ptt inbox --quiet'}]}
-            add(".claude/settings.json", "hook", json.dumps(hook))
+            add(TOOLS["claude"]["hook"], "hook", json.dumps(hook))
         if tool == "codex" and b"def read_hook_session" in src.read("project/bin/ptt"):
             command = shlex.quote(str(a.project.resolve() / R)) + "/bin/ptt inbox --quiet --hook"
             hook = {"hooks": [{"type": "command", "command": command}]}
-            add(".codex/hooks.json", "hook", json.dumps(hook))
+            add(TOOLS["codex"]["hook"], "hook", json.dumps(hook))
+        if tool == "agy" and b"PreInvocation" in src.read("project/bin/ptt"):
+            # Antigravity runs a hook in the directory holding hooks.json.
+            hook = {"PreInvocation": [{"type": "command",
+                                       "command": f"../{R}/bin/ptt inbox --quiet --hook"}]}
+            add(NAMED_HOOK, "hook", json.dumps(hook))
         for rel in plan.keys() - shared:
             plan[rel]["tool"] = tool
     return plan
@@ -952,12 +1055,15 @@ def present_sides(root, R):
     installed are present in the project (the entry link to the rules file,
     a skill link into the records or to a Partitur clone, the prompt hook)."""
     found = []
-    for tool, (entry, tool_dir) in TOOLS.items():
-        e = root / entry
-        skills = root / tool_dir / "skills"
+    for tool, d in TOOLS.items():
+        if d["hook"] == NAMED_HOOK:   # newer than stamps without tools; its entries are shared
+            if NAMED_KEY in (read_named(root / d["hook"]) or {}):
+                found.append(tool)
+            continue
+        e = root / d["entry"]
+        skills = root / d["workspace"] / "skills"
         links = [p for p in skills.iterdir() if p.is_symlink()] if skills.is_dir() else []
-        settings = read_settings(root / {"claude": ".claude/settings.json",
-                                         "codex": ".codex/hooks.json"}[tool]) or {}
+        settings = read_settings(root / d["hook"]) or {}
         if ((e.is_symlink() and os.readlink(e) in (f"{R}/{RULES}", f"{R}/{LEGACY_RULES}"))
                 or any(os.readlink(p).startswith(f"../../{R}/skills/")
                        or (p.name == "partitur" and is_partitur(p.parent / os.readlink(p)))
@@ -967,17 +1073,40 @@ def present_sides(root, R):
     return tuple(found)
 
 
-NAMES = {"claude": "Claude Code", "codex": "Codex"}
+NAMES = {t: d["name"] for t, d in TOOLS.items()}
+
+
+def user_link(tool):
+    """The user-scope `partitur` skill link of `tool`."""
+    return Path.home() / TOOLS[tool]["user"] / "skills" / "partitur"
+
+
+def needs_project_link(tool_dir, tools):
+    """Whether a tool of `tools` reading skills from the workspace's `tool_dir`
+    lacks a user-scope `partitur` link, and so needs the project's own."""
+    return any(not user_link(t).exists() for t in tools if TOOLS[t]["workspace"] == tool_dir)
+
+
+def shared_needs(rel, tools):
+    """The first tool of `tools` that also needs the project entry `rel`:
+    the rules entry or a workspace skill link it shares."""
+    for t in tools:
+        d = TOOLS[t]
+        if rel == d["entry"] or (rel.startswith(d["workspace"] + "/skills/")
+                                 and (rel != d["workspace"] + "/skills/partitur"
+                                      or not user_link(t).exists())):
+            return t
+    return None
 
 
 def detect_tools():
     """The agent tools found on this machine; exits if none."""
-    found = {"claude": shutil.which("claude") or (Path.home() / ".claude").is_dir(),
-             "codex": shutil.which("codex") or (Path.home() / ".codex").is_dir()}
+    found = {t: any(shutil.which(c) for c in d["commands"])
+             or any((Path.home() / h).is_dir() for h in d["homes"]) for t, d in TOOLS.items()}
     tools = tuple(t for t in TOOLS if found[t])
     if not tools:
-        sys.exit("install: found neither Claude Code nor Codex on this machine; "
-                 "choose with --tool claude, codex, or all")
+        sys.exit("install: found no agent tool (Claude Code, Codex, Antigravity) on this "
+                 "machine; choose with --tool claude, codex, agy, or all")
     print("detected " + " and ".join(NAMES[t] for t in tools) + " (--tool chooses otherwise)")
     return tools
 
@@ -992,7 +1121,7 @@ def stamped_clone(root, tools, commit):
     """For a stamp without a clone: the target of a project `partitur` link
     that is a checkout at the stamped commit, the clone that installed it."""
     for tool in tools:
-        link = root / TOOLS[tool][1] / "skills" / "partitur"
+        link = root / TOOLS[tool]["workspace"] / "skills" / "partitur"
         if not link.is_symlink():
             continue
         target = os.readlink(link)
@@ -1003,15 +1132,15 @@ def stamped_clone(root, tools, commit):
     return None
 
 
-def redundant_links(root, tools, clone=None):
+def redundant_links(root, tools, clone=None, others=()):
     """The project's own `partitur` links to this Partitur, or to the clone
-    that installed it, that a user-scope link makes redundant: with both,
-    Codex would list the skill twice."""
+    that installed it, that user-scope links make redundant: with both,
+    Codex would list the skill twice. A link shared by tools (`others`
+    stay installed) is redundant only when each of them has its user link."""
     out = []
-    for tool in tools:
-        tool_dir = TOOLS[tool][1]
+    for tool_dir in dict.fromkeys(TOOLS[t]["workspace"] for t in tools):
         link = root / tool_dir / "skills" / "partitur"
-        if ((Path.home() / tool_dir / "skills" / "partitur").exists() and link.is_symlink()
+        if (not needs_project_link(tool_dir, (*tools, *others)) and link.is_symlink()
                 and (Path(os.readlink(link)) == HERE or os.readlink(link) == clone)):
             out.append(link)
     return out
@@ -1031,7 +1160,7 @@ def rename_rules(a, rec, plan, old, report):
         report("renamed", legacy, f"to {RULES}: no tool reads it by this name, only "
                "through the links in the workspace root")
         # the entry of a tool not updated now would point at the old name
-        for entry in [e for e, _ in TOOLS.values() if e not in plan]:
+        for entry in dict.fromkeys(d["entry"] for d in TOOLS.values() if d["entry"] not in plan):
             link = a.project.resolve() / entry
             if link.is_symlink() and os.readlink(link) == f"{a.records}/{LEGACY_RULES}":
                 link.unlink()
@@ -1106,19 +1235,28 @@ def scope_project(a, report):
         selected = {rel: e for rel, e in old.items()
                     if (e.get("tool") in tools or (e.get("tool") is None and not remaining)
                         or (not a.named and not remaining))}
+        # entries another remaining tool shares (AGENTS.md, .agents/skills) stay its own
+        handed = {rel: shared_needs(rel, remaining) for rel in selected}
+        handed = {rel: t for rel, t in handed.items() if t}
+        for rel, tool in handed.items():
+            del selected[rel]
+            report("kept", root / rel, f"{NAMES[tool]} uses it too")
         for tool in tools:
-            rel = ".codex/hooks.json" if tool == "codex" else ".claude/settings.json"
-            if rel not in selected and read_settings(root / rel) is None:
+            rel = TOOLS[tool]["hook"]
+            if rel not in selected and hook_unreadable(root, tool):
                 report("not merged", root / rel, "invalid hook settings; left alone")
         kept = [rel for rel, e in selected.items()
                 if not remove_entry(root, rel, e, a, report)]
-        for link in redundant_links(root, tools, clone):
+        for link in redundant_links(root, tools, clone, others=remaining):
             link.unlink()
             report("removed", link)
         if remaining:
             restamp_tools(stamp, remaining)
             report("updated", stamp, "tools " + " ".join(remaining))
             state["entries"] = installed_entries(root, {}, old, report)
+            for rel, tool in handed.items():
+                if rel in state["entries"]:
+                    state["entries"][rel] = dict(state["entries"][rel], tool=tool)
             write_manifest(manifest, state, report)
         else:
             stamp.unlink()
@@ -1170,8 +1308,7 @@ def scope_project(a, report):
     table = rec / "pr" / "repos"
     if not table.exists() and not a.repo:
         repos = detect(root, rec)
-    for tool in tools:
-        entry = root / TOOLS[tool][0]
+    for entry in dict.fromkeys(root / TOOLS[t]["entry"] for t in tools):
         if entry.exists() and not entry.is_symlink():
             print(f"warning    {entry.name} exists and is not the rules file, so the tool would "
                   f"not read the rules: move its content into {a.records}/{RULES}, delete "
@@ -1180,6 +1317,11 @@ def scope_project(a, report):
     rename_rules(a, rec, plan, old, report)
     apply(root, plan, old, a, report)
     mentions_of_legacy_rules(a, rec, report)
+    rules_size = (rec / RULES).stat().st_size if (rec / RULES).is_file() else 0
+    if "agy" in tools and rules_size > AGY_RULES_LIMIT:
+        print(f"warning    {a.records}/{RULES} has {rules_size} bytes: Antigravity reads only "
+              f"the first {AGY_RULES_LIMIT} of a rules file and cuts the rest; shorten the "
+              "project's own rules after the block")
     for link in redundant_links(root, tools, clone):
         if a.update:
             link.unlink()
@@ -1324,7 +1466,7 @@ def main():
                               "fallback: ~/.local/share/partitur/releases)")
     ap = argparse.ArgumentParser(prog="install", description=__doc__, parents=[release],
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--tool", choices=("auto", "claude", "codex", "all"), default="auto")
+    ap.add_argument("--tool", choices=("auto", *TOOLS, "all"), default="auto")
     ap.add_argument("--scope", choices=("user", "project"))
     ap.add_argument("project", type=Path, nargs="?", default=Path("."))
     ap.add_argument("--name", help="project name (default: the directory's name)")
@@ -1410,8 +1552,8 @@ def write_report(a, tools, report, output):
     root = a.project.resolve()
     c, R = report.counts, a.records
     steps = []
-    loose = [root / TOOLS[t][0] for t in tools
-             if (root / TOOLS[t][0]).exists() and not (root / TOOLS[t][0]).is_symlink()]
+    loose = list(dict.fromkeys(root / TOOLS[t]["entry"] for t in tools))
+    loose = [p for p in loose if p.exists() and not p.is_symlink()]
     if c.get("not merged") or c.get("merged") or loose:
         own = " and ".join(f"`{p.name}` in the workspace root" for p in loose) \
             if loose else f"`{R}/{RULES}`"
@@ -1443,6 +1585,16 @@ def write_report(a, tools, report, output):
                      "delivers inbox updates only after it is trusted. Use `$ptt-inbox` "
                      "manually if hooks are unavailable. After moving this workspace, "
                      "update the hook's absolute path and review/trust it again.")
+    if "agy" in tools:
+        steps.append("Antigravity: start `agy` once in the workspace root and trust the "
+                     "folder before using start lines such as `agy -i \"/ptt-take designer\"`: "
+                     "in an untrusted folder, the first turn after the trust prompt runs "
+                     "without the workspace's skills and hooks, and a `/ptt-...` command may "
+                     "run another skill of the same prefix. A trusted parent folder does not "
+                     "cover a nested Git repository. The prompt hook is `.agents/hooks.json`; "
+                     "use `/ptt-inbox` manually if hooks are unavailable. Antigravity sessions "
+                     "get no automatic nudges: other sessions print `carry:` lines for the "
+                     "user to pass on.")
     for kind, rel in report.paths:
         if kind == "superseded":
             steps.append(f"Superseded: `{rel}` holds the project's content; move it as the "
@@ -1469,7 +1621,7 @@ def write_report(a, tools, report, output):
         steps.append("Release notes: run install with `--update` to complete the update. "
                      "See the release notes output above for comparison limits.")
     unlinked = [t for t in tools
-                if not (Path.home() / TOOLS[t][1] / "skills" / "partitur").exists()]
+                if not user_link(t).exists()]
     if unlinked:
         steps.append("Optional, only with the user's approval: Partitur is linked for this "
                      "project only. To let sessions in any directory find it (for example "
@@ -1484,8 +1636,9 @@ def write_report(a, tools, report, output):
     if c.get("created"):
         steps.append("This is the installation session: it takes no role. Tell the user to open "
                      "fresh sessions in the workspace root for the roles (`/ptt-take designer`, "
-                     "`/ptt-take integrator` in Claude Code; `$ptt-take designer`, "
-                     "`$ptt-take integrator` in Codex), which start from the records, and that "
+                     "`/ptt-take integrator` in Claude Code and Antigravity; `$ptt-take "
+                     "designer`, `$ptt-take integrator` in Codex), which start from the "
+                     "records, and that "
                      "requests wait until a session holds the integrator role.")
     when = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%SZ")
     text = (f"# Partitur install report\n\n"

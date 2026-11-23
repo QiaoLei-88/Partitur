@@ -36,11 +36,13 @@ holder:     /ptt-done ─► supervisor: /ptt-close N (or reopen)
    its `session:` in every message (G1, G2).
 2. **Conflicts are refused.** A held role or task cannot be taken; a second
    simultaneous take loses. A charter's optional `tool:` restricts taking
-   to `claude` or `codex`; absent or `any` accepts either, including an
-   unknown tool. A restricted task refuses a mismatch or unknown tool
-   *(Proposed, G25)*.
+   to `claude`, `codex`, or `agy` (Antigravity); absent or `any` accepts
+   any tool, including an unknown one. A restricted task refuses a mismatch
+   or unknown tool *(Proposed, G25)*.
    Identity comes from `CLAUDE_CODE_SESSION_ID`, then `CODEX_THREAD_ID` or
-   `CODEX_SESSION_ID`; `PTT_SESSION_ID` alone names no tool. `mktask --tool`
+   `CODEX_SESSION_ID`, then `ANTIGRAVITY_CONVERSATION_ID`; `PTT_SESSION_ID`
+   alone names no tool. Taking and resuming record the tool as
+   `session_tool`. `mktask --tool`
    sets the field, and `amend --tool` replaces it for future takes without
    changing an existing hold. Nothing is overridden silently (G1).
 3. **Taking is not approval to work.** The user's command records the role;
@@ -82,7 +84,7 @@ holder:     /ptt-done ─► supervisor: /ptt-close N (or reopen)
    the records.
    Leaving is for handing the work to another session (D16, G13).
 10. **A holder is bound to one session.** Where the agent tool gives a
-    session ID (Claude Code and Codex do), taking and resuming record it
+    session ID (Claude Code, Codex, and Antigravity do), taking and resuming record it
     with the holder name. A write as a holder bound to
     another session is refused, and so is any write from a session whose
     holder has resumed elsewhere; one session holds one role or task. An
@@ -158,7 +160,7 @@ with `ptt show`.
 | `/ptt-pr-submit`, `/ptt-pr-draft-reply`, `/ptt-pr-reply`, `/ptt-pr-review`, `/ptt-pr-cleanup` | holder; integrator | requests ([requests](requests.md)) |
 | `/ptt-disk [PATH...]` | any holder | `test-run gc`, `pr gc` (integrator), the scratchpad, `df`: removal commands run only on AtE ([evidence](evidence.md)) |
 
-In Codex the commands start with `$` instead of `/`.
+In Codex the commands start with `$` instead of `/`; Antigravity uses `/`.
 
 ## Limits
 
@@ -166,8 +168,8 @@ In Codex the commands start with `$` instead of `/`.
   their word; the records show who did what, and the user's commands are
   the only authority (A2). This guards against mistakes, not against a
   session lying.
-- **Sessions are bound only where the tool gives an ID.** Claude Code and
-  Codex do; in a plain terminal without an ID, holders are unbound, and
+- **Sessions are bound only where the tool gives an ID.** Claude Code,
+  Codex, and Antigravity do; in a plain terminal without an ID, holders are unbound, and
   naming one holder in one session at a time is the user's part. The binding
   guards against mistakes, not against a session lying about its ID.
 - **Notices are pulled, except through the prompt hook.** `ptt inbox`
@@ -184,7 +186,7 @@ In Codex the commands start with `$` instead of `/`.
   later cancelled, with its recorded ended-name `/rename` line. A root
   designer or integrator leaving gets that line in its command output.
   Looking from another session does not consume an ended notice or show
-  its rename line. In Claude Code and Codex
+  its rename line. In Claude Code, Codex, and Antigravity
   (once trusted), install's prompt hook runs it before each user message,
   so a bound holder sees it with the user's next message; without the hook
   the holder runs `/ptt-inbox`, and the user carries the notice as before

@@ -26,13 +26,13 @@ for _var in subprocess.run(["git", "rev-parse", "--local-env-vars"], capture_out
     os.environ.pop(_var, None)
 
 
-def run(*args, cwd=None, check=True, env=None):
+def run(*args, cwd=None, check=True, env=None, input=None):
     if env is None:
         env = dict(os.environ)
         for key in ("PTT_SESSION_ID", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID",
-                    "CODEX_SESSION_ID"):
+                    "CODEX_SESSION_ID", "ANTIGRAVITY_CONVERSATION_ID"):
             env.pop(key, None)
-    r = subprocess.run(args, cwd=cwd, capture_output=True, text=True, env=env)
+    r = subprocess.run(args, cwd=cwd, capture_output=True, text=True, env=env, input=input)
     if check and r.returncode:
         raise AssertionError(f"{args} failed: {r.stderr}")
     return r
@@ -288,7 +288,8 @@ class Workspace(unittest.TestCase):
 
     def session_env(self, sid):
         env = dict(os.environ)
-        for key in ("CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "CODEX_SESSION_ID"):
+        for key in ("CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "CODEX_SESSION_ID",
+                    "ANTIGRAVITY_CONVERSATION_ID"):
             env.pop(key, None)
         env["PTT_SESSION_ID"] = sid
         return env
@@ -757,7 +758,7 @@ class InstallProject(unittest.TestCase):
         self.home = Path(tempfile.mkdtemp())
         self.env = dict(os.environ, HOME=str(self.home))
         for key in ("PTT_SESSION_ID", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID",
-                    "CODEX_SESSION_ID", "XDG_DATA_HOME"):
+                    "CODEX_SESSION_ID", "ANTIGRAVITY_CONVERSATION_ID", "XDG_DATA_HOME"):
             self.env.pop(key, None)
         code = self.root / "code"
         code.mkdir()
@@ -939,7 +940,7 @@ class InstallProject(unittest.TestCase):
         self.assertEqual(git(clone, "branch", "--show-current"), "")
         self.assertEqual((self.root / ".agents/skills/partitur").resolve(), clone)
         self.assertEqual((self.root / "records/.partitur-version").read_text().splitlines(),
-                         [f"partitur {commit}", f"source {clone}", "tools claude codex"])
+                         [f"partitur {commit}", f"source {clone}", "tools claude codex agy"])
         before = tree_snapshot(clone)
         self.install_from(seed, *args, "--update", tool="all")
         self.assertEqual(tree_snapshot(clone), before)
@@ -1355,10 +1356,14 @@ class InstallProject(unittest.TestCase):
         self.install_from(seed, "--uninstall", tool="codex")
         self.assertTrue((self.root / "workspace/bin/ptt").is_file())
         self.assertTrue((self.root / "CLAUDE.md").is_symlink())
-        self.assertFalse((self.root / "AGENTS.md").exists())
+        self.assertTrue((self.root / "AGENTS.md").is_symlink())    # Antigravity's too
+        self.assertFalse((self.root / ".codex/hooks.json").exists())
         state = json.loads((self.root / "workspace/.partitur-manifest.json").read_text())
         self.assertFalse(any(e["tool"] == "codex" for e in state["entries"].values()))
+        self.assertEqual(state["entries"]["AGENTS.md"]["tool"], "agy")
         self.install_from(seed, "--uninstall", tool="claude")
+        self.install_from(seed, "--uninstall", tool="agy")
+        self.assertFalse((self.root / "AGENTS.md").exists())
         self.assertFalse((self.root / "workspace/.partitur-manifest.json").exists())
         self.assertTrue((self.root / "workspace/tasks/open/T0000-design/charter.md").is_file())
 
@@ -1528,7 +1533,7 @@ class InstallProject(unittest.TestCase):
         self.install_from(clone, tool="all")
         stamp = self.root / "workspace" / ".partitur-version"
         lines = stamp.read_text().splitlines()
-        self.assertEqual(lines[-1], "tools claude codex")
+        self.assertEqual(lines[-1], "tools claude codex agy")
         stamp.write_text("\n".join(lines[:-1] + [f"tools {recorded or tool}"]) + "\n")
         entry = self.root / other
         if custom:
@@ -1587,13 +1592,15 @@ class InstallProject(unittest.TestCase):
         """The tool sides' entries present in the project."""
         paths = ("CLAUDE.md", ".claude/skills/partitur", ".claude/skills/ptt-take",
                  ".claude/settings.json", "AGENTS.md", ".agents/skills/partitur",
-                 ".agents/skills/ptt-take", ".codex/hooks.json")
+                 ".agents/skills/ptt-take", ".codex/hooks.json", ".agents/hooks.json")
         return {p for p in paths if (self.root / p).is_symlink() or (self.root / p).exists()}
 
     CLAUDE_SIDE = {"CLAUDE.md", ".claude/skills/partitur", ".claude/skills/ptt-take",
                    ".claude/settings.json"}
     CODEX_SIDE = {"AGENTS.md", ".agents/skills/partitur", ".agents/skills/ptt-take",
                   ".codex/hooks.json"}
+    AGY_SIDE = {"AGENTS.md", ".agents/skills/partitur", ".agents/skills/ptt-take",
+                ".agents/hooks.json"}
 
     def check_both_sides_where_only_claude(self, old_stamp):
         """A project installed for both tools, then updated and uninstalled
@@ -1601,7 +1608,7 @@ class InstallProject(unittest.TestCase):
         clone = self.partitur_clone()
         self.install_from(clone, tool="all")
         stamp = self.root / "workspace" / ".partitur-version"
-        self.assertEqual(stamp.read_text().splitlines()[-1], "tools claude codex")
+        self.assertEqual(stamp.read_text().splitlines()[-1], "tools claude codex agy")
         (clone / "project/skills/ptt-take/SKILL.md.in").write_text("changed\n")
         self.commit_clone(clone, "v2")
         if old_stamp:
@@ -1609,16 +1616,17 @@ class InstallProject(unittest.TestCase):
         env = self.detect_only("claude")
         out = self.auto(clone, env=env).stdout
         origin = "project" if old_stamp else "stamp"
-        self.assertIn(f"tools      Claude Code ({origin}), Codex ({origin})", out)
+        self.assertIn(f"tools      Claude Code ({origin}), Codex ({origin}), "
+                      f"Antigravity ({origin})", out)
         self.assertNotIn("detected", out)
         self.assertRegex(out, r"outdated\s+workspace/skills/ptt-take/SKILL.md")
-        self.assertEqual(stamp.read_text().splitlines()[-1], "tools claude codex")
+        self.assertEqual(stamp.read_text().splitlines()[-1], "tools claude codex agy")
         out = self.auto(clone, "--update", env=env).stdout
         self.assertRegex(out, r"updated\s+workspace/skills/ptt-take/SKILL.md")
-        self.assertEqual(self.sides(), self.CLAUDE_SIDE | self.CODEX_SIDE)
-        self.assertEqual(stamp.read_text().splitlines()[-1], "tools claude codex")
+        self.assertEqual(self.sides(), self.CLAUDE_SIDE | self.CODEX_SIDE | self.AGY_SIDE)
+        self.assertEqual(stamp.read_text().splitlines()[-1], "tools claude codex agy")
         self.assertIn(git(clone, "rev-parse", "HEAD"), stamp.read_text())
-        self.assertIn("tools      Claude Code (stamp), Codex (stamp)",
+        self.assertIn("tools      Claude Code (stamp), Codex (stamp), Antigravity (stamp)",
                       (self.root / "partitur-install-report.md").read_text())
         self.auto(clone, "--uninstall", env=env)
         self.assertEqual(self.sides(), set())
@@ -1673,18 +1681,22 @@ class InstallProject(unittest.TestCase):
         env = self.detect_only("claude")
         out = self.auto(clone, "--uninstall", env=env, tool="codex").stdout
         self.assertIn("tools      Codex (--tool)", out)
-        self.assertEqual(self.sides(), self.CLAUDE_SIDE)
+        # Antigravity keeps the rules entry and workspace skills it shares with Codex.
+        self.assertEqual(self.sides(), self.CLAUDE_SIDE | self.AGY_SIDE)
+        self.assertRegex(out, r"kept\s+AGENTS.md\s+\(Antigravity uses it too\)")
         self.assertTrue((self.root / "workspace/bin/ptt").is_file())
         self.assertTrue((self.root / "workspace/skills/ptt-take/SKILL.md").is_file())
         self.assertIn("partitur rules begin",
                       (self.root / "workspace/PROJECT-RULES.md").read_text())
-        self.assertRegex(out, r"updated\s+workspace/.partitur-version\s+\(tools claude\)")
-        self.assertEqual(stamp.read_text().splitlines()[-1], "tools claude")
+        self.assertRegex(out, r"updated\s+workspace/.partitur-version\s+\(tools claude agy\)")
+        self.assertEqual(stamp.read_text().splitlines()[-1], "tools claude agy")
         self.assertIn('-m "uninstall Partitur for Codex"', out)
         out = self.auto(clone, env=env).stdout
-        self.assertIn("tools      Claude Code (stamp)\n", out)
-        self.assertEqual(self.sides(), self.CLAUDE_SIDE)
+        self.assertIn("tools      Claude Code (stamp), Antigravity (stamp)\n", out)
+        self.assertEqual(self.sides(), self.CLAUDE_SIDE | self.AGY_SIDE)
         self.auto(clone, "--uninstall", env=env, tool="claude")
+        self.assertEqual(self.sides(), self.AGY_SIDE)
+        self.auto(clone, "--uninstall", env=env, tool="agy")
         self.assertEqual(self.sides(), set())
         self.assertFalse(stamp.exists())
         self.assertFalse((self.root / "workspace/bin/ptt").exists())
@@ -1921,7 +1933,7 @@ class InstallProject(unittest.TestCase):
         out = self.install_from(clone, tool="all").stdout
         self.assertIn("Release notes: 1 new entries.", out)
         self.assertEqual(stamp.read_text().splitlines()[0], before)
-        self.assertEqual(stamp.read_text().splitlines()[-1], "tools claude codex")
+        self.assertEqual(stamp.read_text().splitlines()[-1], "tools claude codex agy")
         self.assertTrue((self.root / "AGENTS.md").is_symlink())
         self.assertIn("- Added entry.", self.install_from(clone, "--update").stdout)
 
@@ -2325,6 +2337,82 @@ class InstallProject(unittest.TestCase):
         self.assertIn("--scope user", r.stdout)
         self.assertEqual(sorted(p.name for p in self.root.iterdir()), ["code"])
 
+    def test_antigravity_side_and_its_named_hook(self):
+        """--tool agy: the shared entry and skills, and a named PreInvocation
+        hook that runs from .agents/ and answers in JSON; other named hooks
+        stay, a changed one is kept, and an empty file goes."""
+        hooks = self.root / ".agents/hooks.json"
+        hooks.parent.mkdir()
+        hooks.write_text(json.dumps({"mine": {"Stop": [{"command": "true"}]}}))
+        out = self.install(tool="agy").stdout
+        self.assertIn("tools      Antigravity (--tool)", out)
+        self.assertRegex(out, r"merged\s+\.agents/hooks\.json\s+\(Partitur's prompt hook\)")
+        self.assertEqual(os.readlink(self.root / "AGENTS.md"), "workspace/PROJECT-RULES.md")
+        self.assertFalse((self.root / "CLAUDE.md").exists())
+        self.assertTrue((self.root / ".agents/skills/ptt-take/SKILL.md").is_file())
+        self.assertTrue((self.root / ".agents/skills/partitur/SKILL.md").is_file())
+        data = json.loads(hooks.read_text())
+        self.assertEqual(data["mine"], {"Stop": [{"command": "true"}]})
+        self.assertEqual(data["partitur-inbox"], {"PreInvocation": [
+            {"type": "command", "command": "../workspace/bin/ptt inbox --quiet --hook"}]})
+        self.assertIn("Antigravity: start `agy` once in the workspace root and trust",
+                      (self.root / "partitur-install-report.md").read_text())
+        event = json.dumps(dict(hookEventName="PreInvocation", conversationId="A",
+                                invocationNum=0))
+        answer = run("sh", "-c", data["partitur-inbox"]["PreInvocation"][0]["command"],
+                     cwd=hooks.parent, env=self.env, input=event)
+        self.assertEqual((answer.returncode, answer.stdout), (0, "{}\n"))
+        self.assertRegex(self.install(tool="agy").stdout,
+                         r"kept\s+\.agents/hooks\.json\s+\(Partitur's prompt hook\)")
+        data["partitur-inbox"]["PreInvocation"][0]["timeout"] = 5
+        hooks.write_text(json.dumps(data))
+        out = self.install("--uninstall", tool="agy").stdout
+        self.assertRegex(out, r"modified\s+\.agents/hooks\.json")
+        self.assertFalse((self.root / "AGENTS.md").exists())
+        self.assertIn("partitur-inbox", json.loads(hooks.read_text()))
+        del data["partitur-inbox"]["PreInvocation"][0]["timeout"]
+        hooks.write_text(json.dumps(data))
+        self.install(tool="agy")
+        self.install("--uninstall", tool="agy")
+        self.assertEqual(json.loads(hooks.read_text()), {"mine": {"Stop": [{"command": "true"}]}})
+        self.install(tool="agy")
+        hooks.write_text(json.dumps({"partitur-inbox": data["partitur-inbox"]}))
+        self.install("--uninstall", tool="agy")
+        self.assertFalse((self.root / ".agents").exists())
+
+    def test_invalid_named_hooks_file_left_alone(self):
+        hooks = self.root / ".agents/hooks.json"
+        hooks.parent.mkdir()
+        hooks.write_text("[not json")
+        out = self.install(tool="agy").stdout
+        self.assertRegex(out, r"not merged\s+\.agents/hooks\.json\s+\(invalid hooks file")
+        self.assertEqual(hooks.read_text(), "[not json")
+
+    def test_shared_project_link_stays_while_one_sharing_tool_lacks_a_user_link(self):
+        """Codex and Antigravity read .agents/skills; the project's own
+        `partitur` link is redundant only once both have user links."""
+        run("python3", str(INSTALL), "--tool", "codex", "--scope", "user", env=self.env)
+        out = self.install(tool="all").stdout
+        link = self.root / ".agents/skills/partitur"
+        self.assertTrue(link.is_symlink())
+        self.assertNotIn("redundant", out)
+        run("python3", str(INSTALL), "--tool", "agy", "--scope", "user", env=self.env)
+        self.assertTrue((self.home / ".gemini/config/skills/partitur/SKILL.md").is_file())
+        self.assertRegex(self.install().stdout, r"redundant\s+\.agents/skills/partitur")
+        self.install("--update")
+        self.assertFalse(link.is_symlink())
+        self.assertTrue((self.root / ".agents/skills/ptt-take").is_symlink())
+
+    def test_rules_beyond_antigravity_limit_warn(self):
+        self.install(tool="claude")
+        rules = self.root / "workspace/PROJECT-RULES.md"
+        rules.write_text(rules.read_text() + "\n## Project Rules\n\n" + "x" * 25000 + "\n")
+        self.assertNotIn("Antigravity reads only", self.install(tool="claude").stdout)
+        out = self.install(tool="agy").stdout
+        self.assertRegex(out, r"warning    workspace/PROJECT-RULES.md has \d+ bytes: "
+                              r"Antigravity reads only the first 24000")
+        self.assertIn("Warnings:", (self.root / "partitur-install-report.md").read_text())
+
     def test_auto_detects_tools(self):
         tools = self.home / "bin"
         tools.mkdir()
@@ -2334,13 +2422,19 @@ class InstallProject(unittest.TestCase):
         r = run(str(tools / "python3"), str(INSTALL), "--scope", "project", str(self.root),
                 check=False, env=env)
         self.assertNotEqual(r.returncode, 0)
-        self.assertIn("found neither", r.stderr)
+        self.assertIn("found no agent tool", r.stderr)
         (self.home / ".codex").mkdir()
         out = run(str(tools / "python3"), str(INSTALL), "--scope", "project", str(self.root),
                   env=env).stdout
         self.assertIn("detected Codex", out)
         self.assertTrue((self.root / "AGENTS.md").is_symlink())
         self.assertFalse((self.root / "CLAUDE.md").exists())
+        (self.home / ".gemini").mkdir()              # Gemini alone is not Antigravity
+        out = run(str(tools / "python3"), str(INSTALL), "--scope", "user", env=env).stdout
+        self.assertIn("detected Codex (--tool", out)
+        (self.home / ".gemini/antigravity-cli").mkdir()
+        out = run(str(tools / "python3"), str(INSTALL), "--scope", "user", env=env).stdout
+        self.assertIn("detected Codex and Antigravity", out)
 
 
 class InstallUser(unittest.TestCase):
@@ -2425,7 +2519,7 @@ class InstallUser(unittest.TestCase):
             self.assertEqual(os.readlink(claude), str(notes))
             self.assertTrue(codex.is_symlink())
             out = user("--uninstall")
-            self.assertIn("tools      Codex (present)\n", out)
+            self.assertIn("tools      Codex (present), Antigravity (present)\n", out)
             self.assertFalse(codex.is_symlink())
             self.assertTrue(claude.is_symlink())
         finally:

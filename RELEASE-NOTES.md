@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- `install --tool agy` installs for Antigravity: it links `AGENTS.md` and
+  `.agents/skills/` (shared with Codex, kept while either remains) and adds
+  a `PreInvocation` inbox hook to `.agents/hooks.json`. `--tool all` now
+  includes Antigravity. Start `agy` once in the workspace root and trust it
+  before using start lines.
+- Take and resume record the session's tool, so nudges and `ptt status`
+  no longer guess it from the session ID; older records still do.
+- `ptt` knows Antigravity (`agy`): `tool: agy` restricts a task to it,
+  start lines read `agy -i "/ptt-take N"` (also in `launch[]` and
+  `resume[]`), and its sessions get `carry:` lines, not nudges.
+- `ptt inbox --quiet --hook` also answers Antigravity's `PreInvocation`
+  event, in JSON, once per turn.
 - `ptt status` shows which review and comment IDs await a decision, with the
   author's stance. JSON format 1 includes these details in `rows[].detail`.
 - Approve changes as reviewed if the author agrees. Agreement authorizes the

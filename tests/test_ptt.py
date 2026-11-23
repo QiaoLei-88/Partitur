@@ -77,7 +77,7 @@ else:
         """The environment of a session with the given ID (none by default)."""
         env = dict(os.environ if base is None else base)
         for key in ("PTT_SESSION_ID", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID",
-                    "CODEX_SESSION_ID"):
+                    "CODEX_SESSION_ID", "ANTIGRAVITY_CONVERSATION_ID"):
             env.pop(key, None)
         # Synthetic UUIDs must never reach the user's real Codex installation.
         env["PTT_CODEX_COMMAND"] = (base or {}).get("PTT_CODEX_COMMAND", str(self.codex))
@@ -935,7 +935,8 @@ else:
         self.assertIn("holds nothing that ptt can see", self.ptt("whoami").stdout)
 
     def test_native_sessions_bind_resume_and_refuse_old_writes(self):
-        for key in ("CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "CODEX_SESSION_ID"):
+        for key in ("CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "CODEX_SESSION_ID",
+                    "ANTIGRAVITY_CONVERSATION_ID"):
             with self.subTest(key=key):
                 env_a = dict(self.env(), **{key: key + "-A"})
                 env_b = dict(self.env(), **{key: key + "-B"})
@@ -963,12 +964,13 @@ else:
                 native("leave", holder, env=env_b)
 
     def test_hints_name_commands_in_the_calling_tools_notation(self):
-        """`/ptt-...` in Claude Code, `$ptt-...` in Codex, both when the
+        """`/ptt-...` in Claude Code and Antigravity, `$ptt-...` in Codex, both when the
         tool is unknown (PTT_SESSION_ID alone, or no session variable)."""
         claude, codex = "/{}", "${}"
-        both = "/{0} in Claude Code, ${0} in Codex"
+        both = "/{0} in Claude Code or Antigravity, ${0} in Codex"
         for key, form in (("CLAUDE_CODE_SESSION_ID", claude), ("CODEX_THREAD_ID", codex),
-                          ("CODEX_SESSION_ID", codex), ("PTT_SESSION_ID", both), (None, both)):
+                          ("CODEX_SESSION_ID", codex), ("ANTIGRAVITY_CONVERSATION_ID", claude),
+                          ("PTT_SESSION_ID", both), (None, both)):
             with self.subTest(key=key):
                 env_a = dict(self.env(), **({key: "A"} if key else {}))
                 env_b = dict(self.env(), **({key: "B"} if key else {}))
@@ -991,7 +993,7 @@ else:
 
     def test_session_environment_precedence(self):
         keys = ("PTT_SESSION_ID", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID",
-                "CODEX_SESSION_ID")
+                "CODEX_SESSION_ID", "ANTIGRAVITY_CONVERSATION_ID")
         env = dict(self.env(), **{key: key for key in keys})
         ptt = ["python3", str(self.rec / "bin" / "ptt")]
         for key in (*keys, None):
@@ -1037,6 +1039,40 @@ else:
         self.ptt("close", task, "--as", holder, session="D")
         self.assertIn("was closed", hook(event).stdout)
         self.assertEqual(hook(event).stdout, "")
+
+    def test_inbox_hook_answers_antigravity_in_json(self):
+        """PreInvocation: JSON out, `{}` when nothing is new, on a later
+        invocation of the same turn, and on any error."""
+        holder = self.ptt("take", "designer", session="D").stdout.strip()
+        task = self.task("hook", holder)
+        worker = self.ptt("take", task, session="W").stdout.strip()
+
+        def hook(payload, env=None):
+            result = run("python3", str(self.rec / "bin" / "ptt"), "inbox", "--quiet", "--hook",
+                         input=payload, check=False, env=self.env() if env is None else env)
+            self.assertEqual((result.returncode, result.stderr), (0, ""))
+            return json.loads(result.stdout)
+
+        def event(number, sid="W"):
+            return json.dumps(dict(hookEventName="PreInvocation", conversationId=sid,
+                                   invocationNum=number, initialNumSteps=3, cwd="/elsewhere"))
+
+        self.assertEqual(hook(event(0)), {})
+        self.ptt("amend", task, "--as", holder, "--text", "new requirement", session="D")
+        self.assertEqual(hook(event(1)), {})      # not the turn's first invocation
+        env = dict(self.env(), ANTIGRAVITY_CONVERSATION_ID="other")
+        answer = hook(event(0), env=env)
+        text = answer["injectSteps"][0]["systemMessage"]["systemMessage"]
+        self.assertEqual(list(answer), ["injectSteps"])
+        self.assertTrue(text.startswith(f"ptt inbox for {worker} (new in the records"), text)
+        self.assertIn("amend event", text)
+        self.assertEqual(hook(event(0)), {})      # the mark moved
+        for bad in ('{"hookEventName":"PreInvocation"}',
+                    '{"hookEventName":"PreInvocation","conversationId":""}',
+                    '{"hookEventName":"PreInvocation","conversationId":7}'):
+            self.assertEqual(hook(bad), {})
+        shutil.rmtree(self.rec / ".git")
+        self.assertEqual(hook(event(0)), {})
 
     def test_note_reaches_its_recipient_until_deleted(self):
         """A note goes to the role or task its `to:` names, not to its author;
@@ -1328,13 +1364,15 @@ else:
             offer = offers[what]
             commands = {entry["tool"]: entry["args"] for entry in offer["launch"]}
             self.assertEqual(commands, {"claude": ["-n", name, f"/ptt-take {what}"],
-                                        "codex": [f"$ptt-take {what}"]})
+                                        "codex": [f"$ptt-take {what}"],
+                                        "agy": ["-i", f"/ptt-take {what}"]})
             for args in commands.values():
                 run(str(wrapper), *args, cwd=self.root)
                 self.assertEqual(self.queue_calls()[-1], args)
             self.assertEqual(offer["start"], {"Claude Code": f'claude -n {name} "/ptt-take {what}"',
-                                              "Codex": f"codex '$ptt-take {what}'"})
-        for tool in ("codex", "claude"):
+                                              "Codex": f"codex '$ptt-take {what}'",
+                                              "Antigravity": f'agy -i "/ptt-take {what}"'})
+        for tool in ("codex", "claude", "agy"):
             self.ptt("amend", child, "--as", sub, "--text", "tool restriction", "--tool", tool)
             state = json.loads(self.ptt("status", "--json").stdout)
             offer, = (o for o in state["takeable"] if o["take"] == "1.1")
@@ -1344,9 +1382,9 @@ else:
         (self.rec / "project-code").write_text("prtr\n")
         designer = self.designer()
         integrator = self.ptt("take", "integrator").stdout.strip()
-        both = ("claude", "codex")
+        both = ("claude", "codex", "agy")
         expected = {designer: ("prtr-dsgn-g1", both), integrator: ("prtr-intg-1", both)}
-        for index, tool in enumerate(("any", "claude", "codex"), 1):
+        for index, tool in enumerate(("any", "claude", "codex", "agy"), 1):
             task = self.task(f"task-{index}", designer, kind="worker")
             holder = self.ptt("take", task, session=f"old-{index}").stdout.strip()
             if tool != "any":
@@ -1365,7 +1403,8 @@ else:
                     run(str(self.codex), *entry["args"], cwd=self.root)
                     received = self.queue_calls()[-1]
                     command = f"ptt-resume {holder}"
-                    args = ["-n", name, f"/{command}"] if tool == "claude" else [f"${command}"]
+                    args = {"claude": ["-n", name, f"/{command}"], "codex": [f"${command}"],
+                            "agy": ["-i", f"/{command}"]}[tool]
                     self.assertEqual(received, args)
                     session = f"fresh-{tool}-{holder}"
                     _, target = received[-1].split()
@@ -1708,7 +1747,7 @@ else:
         self.ptt("handover", i, session="A")
         menu = self.ptt("resume", session="B").stdout
         self.assertRegex(menu, rf"1\. {i} +handover left just now; continue: "
-                               rf"/ptt-resume {i} in Claude Code, \$ptt-resume {i} in Codex\n")
+                               rf"/ptt-resume {i} in Claude Code or Antigravity, \$ptt-resume {i} in Codex\n")
         self.assertRegex(menu, rf"2\. {d} +last write .*; continue: /ptt-resume {d} ")
         self.assertNotIn("this session is", menu)
         self.assertTrue((self.rec / ".git" / "ptt-handover" / i).exists())
@@ -1789,7 +1828,7 @@ else:
         i = self.ptt("take", "integrator", session=self.CLAUDE_ID).stdout.strip()
         missing = self.check(session=self.CLAUDE_ID)
         self.assertRegex(missing, rf"^{i}: session \S+-intg-1-555555, ID {self.CLAUDE_ID}, ")
-        self.assertIn("Claude Code (from the recorded ID)", missing)
+        self.assertIn("Claude Code (from the records)", missing)
         self.assertRegex(missing, r"transcript: +unknown +\(not found: .*/home/\.claude/"
                                   rf"projects/\*/{self.CLAUDE_ID}\.jsonl")
         self.assertIn("facts, not a verdict", missing)
@@ -1860,7 +1899,7 @@ else:
         with path.open("a") as f:
             f.write('{"type": "compacted", "payload"')       # still being written
         out = self.check(session=self.CODEX_ID)
-        self.assertIn("Codex (from the recorded ID)", out)
+        self.assertIn("Codex (from the records)", out)
         self.assertIn(f"transcript:      {path}  (matched by session ID; "
                       "session_meta.payload.id agrees)", out)
         self.assertIn(f"stored size:     {path.stat().st_size:,} bytes", out)
@@ -1930,6 +1969,14 @@ else:
         d = self.ptt("take", "designer", session="D").stdout.strip()
         self.assertRegex(self.check(d), r"transcript: +unknown +\(the tool is not known")
         self.assertIn("name the holder", self.refused("handover"))
+        sid = "00000000-0000-4000-8000-00000000abcd"
+        env = dict(self.env(), ANTIGRAVITY_CONVERSATION_ID=sid)
+        run("python3", str(self.rec / "bin" / "ptt"), "leave", i, env=env)
+        i = run("python3", str(self.rec / "bin" / "ptt"), "take", "integrator",
+                env=env).stdout.strip()
+        out = self.check(i)
+        self.assertIn(f"ID {sid}, Antigravity (from the records)", out)
+        self.assertRegex(out, r"transcript: +unknown +\(Antigravity transcripts are not read\)")
 
     def test_inbox_quiet_never_fails(self):
         self.assertEqual(self.ptt("inbox", "--quiet").stdout, "")
@@ -1999,7 +2046,7 @@ else:
         me = self.ptt("whoami", session=a).stdout
         self.assertIn("session: this one\nsession name: prtr-dsgn-g1-123456\n", me)
         self.assertIn("In Claude Code, so that automatic messages reach this session, rename it: "
-                      "/rename prtr-dsgn-g1-123456; in Codex, to show it, type: /rename "
+                      "/rename prtr-dsgn-g1-123456; in Codex or Antigravity, to show it, type: /rename "
                       "prtr-dsgn-g1-123456\n", me)
         other = self.ptt("whoami", "designer-g1", session=b).stdout
         self.assertIn("session name: prtr-dsgn-g1-123456\n", other)
@@ -2142,7 +2189,49 @@ else:
         r = self.ptt("record", "-m", "n", str(notes / "g.md"), session=sd)
         self.assertNotIn("nudge", r.stderr)
         self.assertIn("carry: in holder integrator-2 (no session name) (unknown tool) "
-                      "type /ptt-inbox (Claude Code) or $ptt-inbox (Codex)", r.stderr)
+                      "type /ptt-inbox (Claude Code or Antigravity) or $ptt-inbox (Codex)", r.stderr)
+
+    def test_recorded_session_tool_overrides_the_uuid_version(self):
+        """Take and resume record the calling tool; a UUIDv4 recorded as
+        Codex's is not mistaken for Claude Code's, while events without
+        `session_tool` still fall back to the UUID version."""
+        (self.rec / "project-code").write_text("prtr\n")
+        sd = "00000000-0000-4000-8000-00000000dddd"
+        si = "00000000-0000-4000-8000-00000000aaaa"
+        ptt = ["python3", str(self.rec / "bin" / "ptt")]
+        claude = dict(self.env(), CLAUDE_CODE_SESSION_ID=sd)
+        codex = dict(self.env(), CODEX_THREAD_ID=si)
+        d = run(*ptt, "take", "designer", env=claude).stdout.strip()
+        i = run(*ptt, "take", "integrator", env=codex).stdout.strip()
+        take = (self.rec / "roles" / "integrator" / "0001-take.md").read_text()
+        self.assertIn(f"\nsession_id: {si}\nsession_name: prtr-intg-1-00aaaa\n"
+                      "session_tool: codex\n", take)
+        root = sorted((self.rec / "tasks" / "open" / "T0000-design").glob("*-take.md"))[-1]
+        self.assertIn("\nsession_tool: claude\n", root.read_text())
+        notes = self.rec / "handoff" / "notes"
+        notes.mkdir(parents=True)
+        (notes / "a.md").write_text("---\nto: integrator\n---\n\nA finding.\n")
+        out = run(*ptt, "record", "-m", "note", str(notes / "a.md"), env=claude).stderr
+        self.assertIn("carry: in session prtr-intg-1-00aaaa (Codex) type $ptt-inbox", out)
+        self.assertNotIn("nudge:", out)
+        holders = json.loads(self.ptt("status", "--json").stdout)["holders"]
+        self.assertEqual({h["name"]: h["tool"] for h in holders},
+                         {d: "claude", i: "codex"})
+        # PTT_SESSION_ID names no tool: nothing recorded, the UUID version decides.
+        self.ptt("leave", i)
+        legacy = "00000000-0000-4000-8000-00000000bbbb"
+        i = self.ptt("take", "integrator", session=legacy).stdout.strip()
+        self.assertNotIn("session_tool", (self.rec / "roles" / "integrator" /
+                                          "0003-take.md").read_text())
+        (notes / "b.md").write_text("---\nto: integrator\n---\n\nAnother.\n")
+        out = run(*ptt, "record", "-m", "note", str(notes / "b.md"), env=claude).stderr
+        self.assertIn("nudge: prtr-intg-2-00bbbb (Claude Code):", out)
+        later = "00000000-0000-4000-8000-00000000cccc"
+        run(*ptt, "resume", i, env=dict(self.env(), CODEX_THREAD_ID=later))
+        self.assertIn(f"\nsession_id: {later}\n", (self.rec / "roles" / "integrator" /
+                                                    "0004-resume.md").read_text())
+        self.assertIn("\nsession_tool: codex\n", (self.rec / "roles" / "integrator" /
+                                                   "0004-resume.md").read_text())
 
     def test_note_carry_lines_follow_the_targets_current_tool(self):
         """All recipients use the same routing; a resume changes the tool,
@@ -2186,13 +2275,15 @@ else:
 
         self.ptt("resume", i, session="custom-id")
         out = notice("integrator", sd)
-        self.assertIn("(unknown tool) type /ptt-inbox (Claude Code) or $ptt-inbox (Codex)", out)
+        self.assertIn("(unknown tool) type /ptt-inbox (Claude Code or Antigravity) or "
+                      "$ptt-inbox (Codex)", out)
         self.assertNotIn("nudge:", out)
 
     def test_tool_bound_tasks_check_environment_and_amendments(self):
         d = self.designer()
         for tool, key, other in (("claude", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID"),
-                                  ("codex", "CODEX_SESSION_ID", "CLAUDE_CODE_SESSION_ID")):
+                                  ("codex", "CODEX_SESSION_ID", "CLAUDE_CODE_SESSION_ID"),
+                                  ("agy", "ANTIGRAVITY_CONVERSATION_ID", "CODEX_THREAD_ID")):
             with self.subTest(tool=tool):
                 path = Path(self.ptt("mktask", tool, "--as", d, "--tool", tool).stdout.strip())
                 self.fill(path)
@@ -2200,6 +2291,7 @@ else:
                 ready = self.ptt("ready", n, "--as", d).stdout
                 self.assertEqual("  Claude Code:" in ready, tool == "claude")
                 self.assertEqual("  Codex:" in ready, tool == "codex")
+                self.assertEqual("  Antigravity:" in ready, tool == "agy")
                 for wrong in (None, "PTT_SESSION_ID", other):
                     env = dict(self.env(), **({wrong: "wrong"} if wrong else {}))
                     r = run("python3", str(self.rec / "bin/ptt"), "take", n, env=env, check=False)
@@ -2213,7 +2305,8 @@ else:
                 out = self.ptt("approve-leave", n, "--as", d).stdout
                 self.assertEqual("  Claude Code:" in out, tool == "claude")
                 self.assertEqual("  Codex:" in out, tool == "codex")
-                replacement = "codex" if tool == "claude" else "claude"
+                self.assertEqual("  Antigravity:" in out, tool == "agy")
+                replacement = {"claude": "codex", "codex": "claude", "agy": "codex"}[tool]
                 self.ptt("amend", n, "--as", d, "--text", "switch tool", "--tool", replacement)
                 refused = run("python3", str(self.rec / "bin/ptt"), "take", n, env=env, check=False)
                 self.assertNotEqual(refused.returncode, 0)
@@ -2233,7 +2326,9 @@ else:
         ready = self.ptt("ready", n, "--as", d).stdout
         self.assertIn("  Claude Code:", ready)
         self.assertIn("  Codex:", ready)
-        for key in (None, "PTT_SESSION_ID", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "CODEX_SESSION_ID"):
+        self.assertIn("  Antigravity:", ready)
+        for key in (None, "PTT_SESSION_ID", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "CODEX_SESSION_ID",
+                    "ANTIGRAVITY_CONVERSATION_ID"):
             env = dict(self.env(), **({key: "test-id"} if key else {}))
             run("python3", str(self.rec / "bin/ptt"), "take", n, env=env)
             self.ptt("free", n, "--as", d, "--reason", "test", "--force")
@@ -2402,6 +2497,8 @@ else:
         for key, line in (("CLAUDE_CODE_SESSION_ID", "So that automatic messages reach this "
                            "session, rename it: /rename prtr-intg-{n}-abcdef\n"),
                           ("CODEX_THREAD_ID", "to show it, type: /rename "
+                           "prtr-intg-{n}-abcdef\n"),
+                          ("ANTIGRAVITY_CONVERSATION_ID", "to show it, type: /rename "
                            "prtr-intg-{n}-abcdef\n")):
             with self.subTest(key=key):
                 env = dict(self.env(), **{key: f"0-0-0-0-{key[:2].lower()}00abcdef"})
