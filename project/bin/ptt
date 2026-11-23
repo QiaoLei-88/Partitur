@@ -141,8 +141,10 @@ Nudges: after each commit, every command that records prints a notice
 for each holder other than the writer to whom the commit gave news:
 an item its inbox shows as new (a subordinate's status.md update aside), or
 the end of its hold by someone else. The line gives the holder's recorded
-session name and tool, inferred from the recorded ID (UUIDv4: Claude Code,
-UUIDv7: Codex; otherwise unknown). Between Claude Code sessions a `nudge:`
+session name and tool: `take` and `resume` record the calling tool as
+`session_tool`; for events without it (written before it), the tool is
+inferred from the recorded ID (UUIDv4: Claude Code, UUIDv7: Codex;
+otherwise unknown). Between Claude Code sessions a `nudge:`
 line gives the text to send on an idle notice; the writer checks ListAgents
 and carries the notice manually if the session is absent. Between Codex
 sessions ptt runs `codex queue --thread UUID --message TEXT` with the
@@ -485,10 +487,25 @@ TOOL_LABELS = {"claude": "Claude Code", "codex": "Codex", "unknown": "unknown to
 INBOX_COMMANDS = {"claude": "/ptt-inbox", "codex": "$ptt-inbox"}
 
 
-def session_tool(sid):
-    """Infer a recorded session's tool; unfamiliar IDs stay unknown."""
-    # shortcut: UUID versions identify today's tools; revise if their ID formats change.
-    if sid and UUID.fullmatch(sid.lower()):
+def recorded_tools():
+    """Session ID -> the tool its take or resume events recorded (`session_tool`)."""
+    dirs = [d for d in ROLES.iterdir() if d.is_dir()] if ROLES.is_dir() else []
+    dirs += [d for _, _, d in all_tasks()]
+    return {e["session_id"]: e["session_tool"] for d in dirs for e in events(d)
+            if e["kind"] in ("take", "resume") and e.get("session_id") and e.get("session_tool")}
+
+
+def session_tool(sid, recorded=None):
+    """A recorded session's tool: as its take or resume event recorded it;
+    for events without `session_tool` (written before it), inferred from the
+    UUID version; unfamiliar IDs stay unknown."""
+    if not sid:
+        return "unknown"
+    tool = (recorded_tools() if recorded is None else recorded).get(sid)
+    if tool:
+        return tool
+    # shortcut for older records: UUID versions identified the tools of that time.
+    if UUID.fullmatch(sid.lower()):
         return {"4": "claude", "7": "codex"}.get(sid[14], "unknown")
     return "unknown"
 
@@ -522,7 +539,8 @@ def announce_nudges(commit):
     A failure here never undoes the commit."""
     try:
         targets = nudge_targets(commit)
-        sender = session_tool(session_id()) if nudges_on() else None
+        recorded = recorded_tools()
+        sender = (calling_tool() or session_tool(session_id(), recorded)) if nudges_on() else None
     except Exception as err:
         note(f"nudge targets not computed: {err}")
         return
@@ -531,7 +549,7 @@ def announce_nudges(commit):
     inbox = REC.relative_to(REC.parent) / "bin" / "ptt"
     nudged = False
     for name, session, sid in targets:
-        tool = session_tool(sid)
+        tool = session_tool(sid, recorded)
         text = f"new in your inbox (records {commit}); run `{inbox} inbox {name}`"
         if sender == "claude" and session and tool == "claude":
             print(f"nudge: {session} ({TOOL_LABELS[tool]}): {text}", file=sys.stderr)
@@ -1172,7 +1190,13 @@ def bind(holder):
     need(not here, f"this session is {here}; one session holds one role or task (to work on "
          "another, use a fresh session, or leave first)")
     sid = session_id()
-    return dict(session_id=sid, session_name=new_session_name(holder, sid)) if sid else {}
+    return dict(session_id=sid, session_name=new_session_name(holder, sid),
+                **session_tool_field()) if sid else {}
+
+
+def session_tool_field():
+    """The calling tool as an event field, when the environment names one."""
+    return dict(session_tool=calling_tool()) if calling_tool() else {}
 
 
 def bind_note(name):
@@ -1355,7 +1379,7 @@ def handover_check(name):
     sid = sessions[-1] if sessions else None
     tool = session_tool(sid)
     print(f"{name}: session {session_name_of(hits[0][1]) or 'unnamed'}, ID {sid or 'none'}, "
-          f"{TOOL_LABELS.get(tool, tool)} (from the recorded ID)")
+          f"{TOOL_LABELS.get(tool, tool)} (from the records)")
     if not sid:
         facts = [("transcript", "unknown", "no session is bound")]
     elif tool == "claude":
@@ -1363,7 +1387,7 @@ def handover_check(name):
     elif tool == "codex":
         facts = codex_facts(sid)
     else:
-        facts = [("transcript", "unknown", "the tool is not known from the session ID")]
+        facts = [("transcript", "unknown", "the tool is not known from the records")]
     for fact, value, source in facts:
         print(f"  {fact + ':':16} {value}  ({source})")
     print("These are facts, not a verdict: whether to clear follows from unfinished "
@@ -1410,7 +1434,8 @@ def cmd_resume(a):
         named = session_name_of(d)
         if not named:             # bound before session names existed
             named = new_session_name(a.name, sid)
-            add_event(d, "resume", dict(by=a.name, session_id=sid, session_name=named), "",
+            add_event(d, "resume", dict(by=a.name, session_id=sid, session_name=named,
+                                        **session_tool_field()), "",
                       f"{what}: {a.name} names its session")
         show_session_name(named)
         return
@@ -2386,7 +2411,7 @@ def waiting_rows(tasks, requests):
         yield row(f"note {f}", "read the note", actor, path, (area, "", f), detail=detail)
 
 
-def holder_identity(name, held):
+def holder_identity(name, held, recorded=None):
     task = held[1] if held[0] == "task" else None
     if task:
         number = task["number"]
@@ -2399,7 +2424,7 @@ def holder_identity(name, held):
                 kind=task["kind"] if task else role, slug=task["slug"] if task else role,
                 level=level(number) if task else 0,
                 supervisor=(supervisor(number) or "user") if task else "user",
-                session_id=sid, session_name=session_name_of(d), tool=session_tool(sid))
+                session_id=sid, session_name=session_name_of(d), tool=session_tool(sid, recorded))
 
 
 def status_holders(tasks):
@@ -2408,9 +2433,10 @@ def status_holders(tasks):
     integ = role_state("integrator")[0]
     if integ:
         live.insert(0, (integ, ("role", "integrator"), ROLES / "integrator"))
+    recorded = recorded_tools()       # read the events once, not once per holder
     for name, held, d in live:
         items = set()
-        identity = holder_identity(name, held)
+        identity = holder_identity(name, held, recorded)
         permitted = "any" if identity["role"] else held[1]["tool"]
         _, identity["resume"] = start_lines(f"ptt-resume {name}", name, permitted)
         identity["unseen"] = len(news(name, held, inbox_base(name, d), items=items))

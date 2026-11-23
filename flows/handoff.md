@@ -197,8 +197,10 @@ The inbox rules stay the one source of what is news:
    `status.md` update gets none. Between Claude Code sessions a `nudge:`
    line gives the holder's recorded session name, tool, and text to send:
    "new in your inbox (records <commit>); run `ptt inbox <holder>`".
-   The tool is inferred from the recorded session ID: UUIDv4 is Claude
-   Code, UUIDv7 is Codex, other or missing IDs are unknown. Targets outside
+   The tool is the one `take` or `resume` recorded (`session_tool`); for
+   events without it, written before it, the tool is inferred from the
+   recorded session ID: UUIDv4 is Claude Code, UUIDv7 is Codex, other or
+   missing IDs are unknown. Targets outside
    the routes below get a `carry:` line: in session `<name>` (`<tool>`) type `/ptt-inbox`
    or `$ptt-inbox`. Without a recorded name it gives the holder and
    "no session name"; an unknown tool gets both commands. This applies to

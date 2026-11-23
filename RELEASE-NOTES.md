@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Take and resume record the session's tool, so nudges and `ptt status`
+  no longer guess it from the session ID; older records still do.
 - `ptt status` shows which review and comment IDs await a decision, with the
   author's stance. JSON format 1 includes these details in `rows[].detail`.
 - Approve changes as reviewed if the author agrees. Agreement authorizes the

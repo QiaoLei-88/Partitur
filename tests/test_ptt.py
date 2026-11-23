@@ -1789,7 +1789,7 @@ else:
         i = self.ptt("take", "integrator", session=self.CLAUDE_ID).stdout.strip()
         missing = self.check(session=self.CLAUDE_ID)
         self.assertRegex(missing, rf"^{i}: session \S+-intg-1-555555, ID {self.CLAUDE_ID}, ")
-        self.assertIn("Claude Code (from the recorded ID)", missing)
+        self.assertIn("Claude Code (from the records)", missing)
         self.assertRegex(missing, r"transcript: +unknown +\(not found: .*/home/\.claude/"
                                   rf"projects/\*/{self.CLAUDE_ID}\.jsonl")
         self.assertIn("facts, not a verdict", missing)
@@ -1860,7 +1860,7 @@ else:
         with path.open("a") as f:
             f.write('{"type": "compacted", "payload"')       # still being written
         out = self.check(session=self.CODEX_ID)
-        self.assertIn("Codex (from the recorded ID)", out)
+        self.assertIn("Codex (from the records)", out)
         self.assertIn(f"transcript:      {path}  (matched by session ID; "
                       "session_meta.payload.id agrees)", out)
         self.assertIn(f"stored size:     {path.stat().st_size:,} bytes", out)
@@ -2143,6 +2143,48 @@ else:
         self.assertNotIn("nudge", r.stderr)
         self.assertIn("carry: in holder integrator-2 (no session name) (unknown tool) "
                       "type /ptt-inbox (Claude Code) or $ptt-inbox (Codex)", r.stderr)
+
+    def test_recorded_session_tool_overrides_the_uuid_version(self):
+        """Take and resume record the calling tool; a UUIDv4 recorded as
+        Codex's is not mistaken for Claude Code's, while events without
+        `session_tool` still fall back to the UUID version."""
+        (self.rec / "project-code").write_text("prtr\n")
+        sd = "00000000-0000-4000-8000-00000000dddd"
+        si = "00000000-0000-4000-8000-00000000aaaa"
+        ptt = ["python3", str(self.rec / "bin" / "ptt")]
+        claude = dict(self.env(), CLAUDE_CODE_SESSION_ID=sd)
+        codex = dict(self.env(), CODEX_THREAD_ID=si)
+        d = run(*ptt, "take", "designer", env=claude).stdout.strip()
+        i = run(*ptt, "take", "integrator", env=codex).stdout.strip()
+        take = (self.rec / "roles" / "integrator" / "0001-take.md").read_text()
+        self.assertIn(f"\nsession_id: {si}\nsession_name: prtr-intg-1-00aaaa\n"
+                      "session_tool: codex\n", take)
+        root = sorted((self.rec / "tasks" / "open" / "T0000-design").glob("*-take.md"))[-1]
+        self.assertIn("\nsession_tool: claude\n", root.read_text())
+        notes = self.rec / "handoff" / "notes"
+        notes.mkdir(parents=True)
+        (notes / "a.md").write_text("---\nto: integrator\n---\n\nA finding.\n")
+        out = run(*ptt, "record", "-m", "note", str(notes / "a.md"), env=claude).stderr
+        self.assertIn("carry: in session prtr-intg-1-00aaaa (Codex) type $ptt-inbox", out)
+        self.assertNotIn("nudge:", out)
+        holders = json.loads(self.ptt("status", "--json").stdout)["holders"]
+        self.assertEqual({h["name"]: h["tool"] for h in holders},
+                         {d: "claude", i: "codex"})
+        # PTT_SESSION_ID names no tool: nothing recorded, the UUID version decides.
+        self.ptt("leave", i)
+        legacy = "00000000-0000-4000-8000-00000000bbbb"
+        i = self.ptt("take", "integrator", session=legacy).stdout.strip()
+        self.assertNotIn("session_tool", (self.rec / "roles" / "integrator" /
+                                          "0003-take.md").read_text())
+        (notes / "b.md").write_text("---\nto: integrator\n---\n\nAnother.\n")
+        out = run(*ptt, "record", "-m", "note", str(notes / "b.md"), env=claude).stderr
+        self.assertIn("nudge: prtr-intg-2-00bbbb (Claude Code):", out)
+        later = "00000000-0000-4000-8000-00000000cccc"
+        run(*ptt, "resume", i, env=dict(self.env(), CODEX_THREAD_ID=later))
+        self.assertIn(f"\nsession_id: {later}\n", (self.rec / "roles" / "integrator" /
+                                                    "0004-resume.md").read_text())
+        self.assertIn("\nsession_tool: codex\n", (self.rec / "roles" / "integrator" /
+                                                   "0004-resume.md").read_text())
 
     def test_note_carry_lines_follow_the_targets_current_tool(self):
         """All recipients use the same routing; a resume changes the tool,
