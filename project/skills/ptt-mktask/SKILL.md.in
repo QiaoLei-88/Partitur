@@ -26,7 +26,9 @@ subtasks of its scope. `<name>` is your holder name.
    request number, scope, where results go, merge order, out of scope,
    acceptance criteria checkable from records. Include at least one check
    of the goal itself, as a command where one exists, with its expected
-   result (rules file, goal acceptance). In `Merge order`, give each
+   result (rules file, goal acceptance). The acceptance covers every
+   function the Goal and Scope promise the user, each as an observable
+   outcome: what the user does and what then happens. In `Merge order`, give each
    `after: <task or request>`, its reason and when it clears, or write
    "Independent of other open tasks." `depends:` gates taking until the
    dependencies are closed; merge order gates merging while work may start.

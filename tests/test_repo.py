@@ -533,14 +533,32 @@ class Repo(unittest.TestCase):
         def text(*parts):
             return " ".join(ROOT.joinpath(*parts).read_text().split())
         self.assertIn("A task's acceptance criteria include at least one check of the goal "
-                      "itself, expressed as a command where one exists; implementation "
-                      "checks alone do not establish that goal.", text("templates", "rules.md"))
+                      "itself, expressed as a command where one exists, that observes the "
+                      "outcome (what the user does and what then happens); implementation "
+                      "checks, a page loaded, an artefact present, or a request accepted do "
+                      "not establish that goal.", text("templates", "rules.md"))
         charter = text("templates", "charter.md").split("## Acceptance", 1)[1]
         self.assertIn("CHECK of the goal itself, as a command where one exists", charter)
         self.assertIn("expected result; rules file, goal acceptance", charter)
         draft = text("project", "skills", "ptt-mktask", "SKILL.md.in")
         self.assertIn("Include at least one check of the goal itself, as a command where "
                       "one exists, with its expected result (rules file, goal acceptance)", draft)
+        # T0030 amendment 0003: acceptance observes the outcome, before submitting.
+        self.assertIn("every function the Goal and Scope promise the user, each as an "
+                      "observable outcome", draft)
+        submit = text("project", "skills", "ptt-pr-submit", "SKILL.md.in")
+        self.assertIn("Before submitting, observe each acceptance criterion the request "
+                      "claims as its outcome", submit)
+        self.assertIn("states per item what was observed and how", submit)
+        review = text("project", "skills", "ptt-pr-review", "SKILL.md.in")
+        self.assertIn("a proxy is a finding, a required comment", review)
+        for wording in (submit, review):
+            self.assertIn("a headless browser acting and `tmux capture-pane` checking the effect",
+                          wording)
+            self.assertIn("never as met on a proxy", wording)
+        done = text("project", "skills", "ptt-done", "SKILL.md.in")
+        self.assertIn("this step observes nothing new", done)
+        self.assertIn("observed only on a proxy, is not met unless the user confirmed it", done)
 
     def test_required_review_overrides_record_the_users_reason(self):
         def text(*parts):

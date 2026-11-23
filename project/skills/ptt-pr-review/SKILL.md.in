@@ -106,7 +106,14 @@ At the start of an integration session, read `<records>/handoff/integrator.md`.
    `<records>/bin/test-run new <checkout at head>`, with commands,
    environment, logs, outputs, exit status, and passed/failed/skipped counts
    in it; build and run outside the reviewed checkout (e.g. in the run
-   record); cite its id.
+   record); cite its id. Per acceptance criterion the request claims, say
+   whether the cited evidence observes the outcome (what the user does and
+   what then happens) or a proxy (a page loaded, an artefact present, a
+   request accepted); a proxy is a finding, a required comment. A machine
+   may observe (for a GUI, for example, a headless browser acting and
+   `tmux capture-pane` checking the effect); an item no machine can
+   observe is confirmed by the user or stated as not observed (Unknown),
+   never as met on a proxy.
 6. On re-review, check the approved changes against the new head and give
    the user only departures or newly found issues. Keep verification and
    the recommendation in the record. Write `MMMM-review.md` (one more than the highest `MMMM`; comment IDs
