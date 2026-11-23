@@ -95,6 +95,20 @@ does not identify a tool.
 | `holders[].resume[]` | Arguments to start a fresh session that continues the named holder from the workspace root. Each entry has the same fields as a launch entry. Pass its `args` unchanged to the executable for its `tool`. A task offers its permitted tools, including any restriction from an amendment. The designer and integrator offer all known tools. Claude Code takes `-n`, the session name without its hash, and `/ptt-resume NAME`. Codex takes one argument, `$ptt-resume NAME`. |
 | `requests[]` | Open requests with integer `number`, `title`, recorded `task` and `repo`, protocol `step`, latest message `kind` and `author`, original `requester` and latest recording holder `writer` (nullable). |
 
+`rows[].detail` is null except for a request waiting on the user's review
+decision. Its object contains only structured facts:
+
+| Field | Meaning |
+| --- | --- |
+| `review` | Four-digit number of this round's review. |
+| `recommendation` | `changes-requested`, `merge`, `reject`, or `unknown` for an unrecognized value. |
+| `required` | Required comment IDs in review order. After a conditional decision, only required IDs still in dispute. |
+| `author` | `none` (no recorded response yet), `agrees`, `disputes`, or `unknown` (a response without a recognized structured stance). |
+| `disputed` | Disputed IDs in response order, including optional comments; empty otherwise. |
+
+The terminal report puts these facts on one line under the step. "No
+read receipt" means the step has no applicable inbox read marker.
+
 `rows[].since` is the UTC commit time of the records event that started the
 current step, in ISO 8601 (for example, `2026-11-22T09:30:00Z`). For a
 request it is the commit of the latest message, also returned in

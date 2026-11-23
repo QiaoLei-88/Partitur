@@ -2323,9 +2323,9 @@ def waiting_rows(tasks, requests):
     close_events = {i["number"]: i["close_event"] for i in tasks if i["close_event"]}
     integrator = role_state("integrator")[0]
 
-    def row(item, step, actor, path=None, event=None, report=None, detail=None):
+    def row(item, step, actor, path=None, event=None, report=None, detail=None, review_detail=None):
         return dict(item=item, step=step, actor=actor, path=path, event=event,
-                    report=report, detail=detail or f"{item}: {step}")
+                    report=report, detail=detail or f"{item}: {step}", review_detail=review_detail)
 
     for directory, r in requests:
         tag = f"PR {int(directory.name[:6])}"
@@ -2334,7 +2334,7 @@ def waiting_rows(tasks, requests):
         actor = {"integrator": integrator or "integrator", "requester": r["requester"],
                  "user": "user"}.get(r["actor"]) or "unknown"
         yield row(tag, r["step"], actor, directory / r["message"],
-                  ("pr", directory.name, r["message"]))
+                  ("pr", directory.name, r["message"]), review_detail=r["detail"])
 
     if integrator:
         step = inactive_step(integrator, last_write(integrator), now)
@@ -2447,7 +2447,8 @@ def project_status():
             carry = carry_line(actor, h["session_name"], tool)
             carry_command = dict(tool=tool, text=INBOX_COMMANDS.get(tool))
         rows.append(dict(item=r["item"], step=r["step"], actor=actor, seen=seen,
-                         since=since.get(path), carry=carry, carry_command=carry_command))
+                         since=since.get(path), carry=carry, carry_command=carry_command,
+                         detail=r["review_detail"]))
     rows.sort(key=lambda r: (r["actor"] != "user", r["actor"]))
 
     takeable = []
@@ -2486,6 +2487,15 @@ def wait_duration(since, now):
     return f" for {minutes}m"
 
 
+def decision_line(detail):
+    required = ", ".join(detail["required"]) or "none"
+    stance = {"none": "no response yet", "unknown": "stance unknown",
+              "agrees": "author agrees", "disputes": "author disputes"}[detail["author"]]
+    if detail["disputed"]:
+        stance += " " + ", ".join(detail["disputed"])
+    return f"review {detail['review']}, {detail['recommendation']}, required: {required}, {stance}"
+
+
 def cmd_status(a):
     state = project_status()
     if a.json:
@@ -2500,8 +2510,10 @@ def cmd_status(a):
         if r["actor"] != actor:
             actor = r["actor"]
             print(f"Waiting on {actor}")
-        seen = {True: "seen", False: "unseen", None: "no inbox mark for this step"}[r["seen"]]
+        seen = {True: "seen", False: "unseen", None: "no read receipt"}[r["seen"]]
         print(f"  {r['item']}: {r['step']} ({seen}){wait_duration(r['since'], now)}")
+        if r["detail"]:
+            print(f"    {decision_line(r['detail'])}")
         if r["carry"]:
             print(f"    {r['carry']}")
     print("Flow")

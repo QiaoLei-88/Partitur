@@ -128,9 +128,12 @@ def summarize(state, d):
     info = {"base": first.get("base", "?"), "head": first.get("head", "?"),
             "title": first.get("title", "?"), "branch": first.get("branch", "?"),
             "repo": first.get("repo", "?"), "task": first.get("task", "-") or "-"}
+    review = None
     previous = last = first
     for p in msgs[1:]:
         previous, last = last, front_matter(p)
+        if last.get("kind") == "review":
+            review = (p, last.get("recommendation"))
         if last.get("author") == "requester" and last.get("kind") != "response":
             for key in ("base", "head"):
                 if last.get(key):
@@ -179,6 +182,16 @@ def summarize(state, d):
         actor = "integrator"
     else:
         status = f"unknown ({msgs[-1].name})"
+    info["detail"] = None
+    if actor == "user" and review:
+        path, recommendation = review
+        comments = review_comments(path.read_text())
+        required = [comment for comment, priority in comments.items() if priority == "required"
+                    and (not conditional_response or comment in disputes)]
+        if recommendation not in ("changes-requested", "merge", "reject"):
+            recommendation = "unknown"
+        info["detail"] = dict(review=path.name[:4], recommendation=recommendation,
+                              required=required, author=stance, disputed=disputes)
     info.update(latest=latest, step=step or status, actor=actor, requester=first.get("session"),
                 message=msgs[-1].name, kind=kind, author=last.get("author"),
                 writer=last.get("session") or last.get("recorded_by"))

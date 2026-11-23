@@ -506,14 +506,18 @@ else:
         response = fields + "\nreview: 0002\nstance: agree"
         decision = f"author: user\nrecorded_by: {integrator}\ndecision: changes-requested"
         message("0001-request.md", fields + "\nreview_flow: response\nrepo: code", writer="D")
-        message("0002-review.md", changes, "C1: Check the bound.")
+        message("0002-review.md", changes, "C1 (required): Check the bound.")
         self.assertIn("waiting for the author's response", step())
         self.status_row("PR 1", "waiting for the author's response", author, False)
         message("0003-response.md", response, "Agree with all changes as reviewed.",
                 writer="I", error="request author")
         message("0003-response.md", response, "Agree with all changes as reviewed.", writer="D")
         self.assertIn("waiting for decision", step())
-        self.status_row("PR 1", "waiting for decision", "user", None)
+        row = self.status_row("PR 1", "waiting for decision", "user", None)
+        self.assertEqual(row["detail"], dict(review="0002", recommendation="changes-requested",
+                                             required=["C1"], author="agrees", disputed=[]))
+        self.assertIn("review 0002, changes-requested, required: C1, author agrees",
+                      self.ptt("status").stdout)
         self.assertIn("new response 0003, waiting for decision", self.ptt("inbox", session="I").stdout)
         message("0004-response.md", response, "Again.", writer="D", error="unanswered")
         message("0004-decision.md", decision + "\nresponse: none", error="cite response 0003")
@@ -531,7 +535,9 @@ else:
         message("0008-reply.md", fields, writer="D")
         message("0009-review.md", f"session: {integrator}\nrecommendation: merge")
         self.assertIn("waiting for decision", step())
-        self.status_row("PR 1", "waiting for decision", "user", None)
+        row = self.status_row("PR 1", "waiting for decision", "user", None)
+        self.assertEqual(row["detail"], dict(review="0009", recommendation="merge",
+                                             required=[], author="none", disputed=[]))
         message("0010-response.md", fields + "\nreview: 0009", "Agree.", writer="D", error="unanswered")
 
     def test_conditional_decision_only_returns_disputes_to_the_user(self):
@@ -584,7 +590,12 @@ else:
                 self.status_row(item, step, author, True)
                 self.assertEqual(user_rows, [])
             else:
-                self.status_row(item, step, "user", None)
+                row = self.status_row(item, step, "user", None)
+                self.assertEqual(row["detail"], dict(review="0002", recommendation="changes-requested",
+                                                     required=["C2"], author="disputes", disputed=["C2"]))
+                text = self.ptt("status").stdout
+                self.assertIn("review 0002, changes-requested, required: C2, author disputes C2", text)
+                self.assertNotIn("C1", text)
                 self.assertEqual([row["item"] for row in user_rows], [item])
                 record("0005-reply.md", request_fields, "D", error="still need a decision")
                 record("0005-decision.md", decision + "\nresponse: 0004", "I")
@@ -1126,9 +1137,11 @@ else:
         self.assertEqual(data["format"], 1)
         row, = (r for r in data["rows"] if r["item"] == item)
         self.assertEqual((row["step"], row["actor"], row["seen"]), (step, actor, seen))
+        if actor != "user" or not item.startswith("PR "):
+            self.assertIsNone(row["detail"])
         text = self.ptt("status").stdout
         heading = "Waiting on " + ("the user" if actor == "user" else actor)
-        visibility = {True: "seen", False: "unseen", None: "no inbox mark for this step"}[seen]
+        visibility = {True: "seen", False: "unseen", None: "no read receipt"}[seen]
         section = text.split(heading + "\n", 1)[1].split("\nWaiting on ")[0]
         self.assertIn(f"  {item}: {step} ({visibility})", section)
         if row["carry"]:
@@ -1136,6 +1149,38 @@ else:
         else:
             self.assertIsNot(seen, False)
         return row
+
+    def test_decision_detail_for_imported_reviews_and_responses(self):
+        # Import a records snapshot, including an older response without stance.
+        directory = self.rec / "pr/open/000001-example"
+        directory.mkdir(parents=True)
+        (self.rec / "pr/repos").write_text("code code master\n")
+        (directory / "0001-request.md").write_text("---\nkind: request\nreview_flow: response\n---\n")
+
+        def put(name, fields, body):
+            (directory / name).write_text(f"---\n{fields}\n---\n{body}\n")
+            run("git", "-C", str(self.rec), "add", "--", str(directory))
+            run("git", "-C", str(self.rec), "commit", "-qm", "import " + name)
+
+        comments = ("## Comments\nC1 (required): Private comment.\nC2 (optional): Another comment.\n"
+                    "## Recommendation\nC3 (required): Example outside comments.")
+        put("0002-review.md", "kind: review\nrecommendation: reject", comments)
+        row = self.status_row("PR 1", "waiting for decision", "user", None)
+        self.assertEqual(row["detail"], dict(review="0002", recommendation="reject",
+                                             required=["C1"], author="none", disputed=[]))
+        put("0003-review.md", "kind: review\nrecommendation: changes-requested", comments)
+        put("0004-response.md", "kind: response\nreview: 0003", "Agree with all changes as reviewed.")
+        row = self.status_row("PR 1", "waiting for decision", "user", None)
+        self.assertEqual(row["detail"], dict(review="0003", recommendation="changes-requested",
+                                             required=["C1"], author="unknown", disputed=[]))
+        put("0004-response.md", "kind: response\nreview: 0003\nstance: C2", "Private objection.")
+        row = self.status_row("PR 1", "waiting for decision", "user", None)
+        self.assertEqual(row["detail"], dict(review="0003", recommendation="changes-requested",
+                                             required=["C1"], author="disputes", disputed=["C2"]))
+        for args in (("status",), ("status", "--json")):
+            report = self.ptt(*args).stdout
+            for private in ("Private comment.", "Another comment.", "Private objection.", "C3"):
+                self.assertNotIn(private, report)
 
     def test_status_tracks_the_review_and_each_actors_inbox(self):
         designer = self.designer()
@@ -1194,7 +1239,7 @@ else:
             return patch.dict(os.environ, GIT_COMMITTER_DATE=stamp)
 
         self.assertIsNone(since("T0"))
-        self.assertIn("T0: ready to take (design) (no inbox mark for this step)\n", status(False))
+        self.assertIn("T0: ready to take (design) (no read receipt)\n", status(False))
         with at("2020-01-01T09:00:00Z"):
             designer = self.designer()
             task = self.task("probe", designer)
@@ -1206,7 +1251,7 @@ else:
         self.assertEqual(since("T1"), "2020-01-01T09:00:00Z")
         self.assertEqual(since("note probe.md"), "2020-01-04T08:00:00Z")
         text = status(False)
-        self.assertIn("T1: ready to take (probe) (no inbox mark for this step) for 3d\n", text)
+        self.assertIn("T1: ready to take (probe) (no read receipt) for 3d\n", text)
         self.assertIn("note probe.md: read the note (unseen) for 2h\n", text)
 
         with at("2019-12-01T00:00:00Z"):
@@ -1225,7 +1270,7 @@ else:
         with at("2020-01-04T09:59:00Z"):
             self.ptt("approve-leave", task, "--as", designer)
         self.assertEqual(since("T1"), "2020-01-04T09:59:00Z")
-        self.assertIn("T1: ready to take (probe) (no inbox mark for this step) for 1m\n", status(False))
+        self.assertIn("T1: ready to take (probe) (no read receipt) for 1m\n", status(False))
         request = self.rec / "pr/open/000001-probe"
         request.mkdir(parents=True)
         (request / "0001-request.md").write_text("---\nkind: request\n---\n")
