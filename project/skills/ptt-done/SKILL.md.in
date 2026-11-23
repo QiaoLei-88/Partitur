@@ -11,8 +11,11 @@ writes; other work needs AtE (rules file).
 
 1. Check each acceptance criterion of the charter
    (`<records>/bin/ptt show <N>`) against records: merged requests with merge
-   commits, run records, notes. A criterion without a record is not met;
-   state unknowns and skipped work as such.
+   commits, run records, notes. Cite, per criterion, the run record of
+   the request or review that observed its outcome; this step observes
+   nothing new. A criterion without such a record, or observed only on a
+   proxy, is not met unless the user confirmed it; state unknowns and
+   skipped work as such.
 2. Disk: follow `/ptt-disk` for your own run records and your scratchpad
    (`<records>/skills/ptt-disk/SKILL.md`, steps 1-8): inventory, the
    reviewed commands, inspection of inferred build directories, removal only

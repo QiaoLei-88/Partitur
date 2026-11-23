@@ -18,7 +18,7 @@ this holder's task works in (`worktrees/<topic>`; if several, list them and
 ask). Run every git command from the workspace root with `git -C
 <worktree>`; never ask the user to change directory. You write only your
 own new message files: never edit a message or move a request. A review is
-answered by `/ptt-pr-reply` under the rules file's review timing. A merged, rejected
+answered by `/ptt-pr-reply` under the review timing in `<records>/pr/README.md`. A merged, rejected
 or withdrawn request takes no reply; a follow-up is a new request.
 
 | Argument | Action |
@@ -39,6 +39,14 @@ changes. If submitting needs more than the draft, stop and ask.
 1. In the worktree (`git -C <worktree>`): the branch is committed and clean (`git status
    --porcelain` empty, `git diff --check <main> HEAD` clean) and its history
    atomic (rules file; `git log -p <main>..HEAD`).
+   Before submitting, observe each acceptance criterion the request
+   claims as its outcome (what the user does and what then happens), in a
+   run record that states per item what was observed and how. A machine
+   may observe (for a GUI, for example, a headless browser acting and
+   `tmux capture-pane` checking the effect); an item no machine can
+   observe is stated as awaiting the user's confirmation or as not
+   observed (Unknown), never as met on a proxy (a page loaded, an
+   artefact present, a request accepted).
 2. `base` = `git rev-parse <main>`, `head` = `git rev-parse HEAD`, full
    SHAs. If `git merge-base --is-ancestor <main> HEAD` fails, update the
    branch first.
@@ -90,7 +98,8 @@ assumptions.
 
 ## Verification
 Commands, environment, inputs, exit status, passed/failed/skipped counts;
-what was not run.
+what was not run. Per acceptance criterion claimed: what was observed and
+how (run id), or that it awaits the user or is Unknown.
 
 ## Open items
 Known limitations and unfinished work.

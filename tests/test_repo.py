@@ -107,14 +107,14 @@ class Repo(unittest.TestCase):
         for name in ("ptt-done", "ptt-leave", "ptt-pr-review", "ptt-pr-cleanup"):
             text = (ROOT / "project" / "skills" / name / "SKILL.md.in").read_text()
             self.assertIn("ptt-disk", text, name)
-        # T0010 amendment 0008: the rules block says the same as the skills.
+        # T0010 amendment 0008; T0030 moved the cleanup rules from the rules
+        # block to ptt-disk, which the block names.
         rules = " ".join((ROOT / "templates" / "rules.md").read_text().split())
-        self.assertIn("`test-run new` records the run's creator (`by:`)", rules)
-        self.assertIn("a run nobody cites may go whole and a cited one keeps all but its declared and inferred build directories", rules)
+        self.assertIn("Removing run records follows `ptt-disk`.", rules)
+        self.assertIn("`test-run new` records the run's creator (`by:`)", disk)
+        self.assertIn("a run nobody cites may go whole and a cited one keeps all but its declared and inferred build directories", disk)
         self.assertIn("`builds:` accepts one path or a block list of paths relative to the run directory", rules)
-        self.assertIn("a session inspects its own inferred directories before proposing them", rules)
-        self.assertIn("as static removal commands run only on the user's AtE", rules)
-        self.assertIn("Run records or a scratchpad the user names, any session removes.", rules)
+        self.assertIn("as static removal commands run only on the user's AtE", disk)
         self.assertIn("a task's: `worktrees/<task slug>`", rules)
         self.assertIn("`by:`", evidence)
         self.assertIn("worktrees/<task slug>", evidence)
@@ -148,12 +148,25 @@ class Repo(unittest.TestCase):
             with `ListAgents` before each report and repeats the item until it matches;
             Codex, which cannot check, gives it once.
         """.split())
-        paths = ["templates/rules.md", "project/skills/ptt-take/SKILL.md.in",
+        paths = ["project/skills/ptt-take/SKILL.md.in",
                  "project/skills/ptt-resume/SKILL.md.in"]
         for path in paths:
             self.assertIn(expected, " ".join((ROOT / path).read_text().split()), path)
         self.assertIn("Introduce any decision options with their own question line",
-                      (ROOT / paths[1]).read_text())
+                      (ROOT / paths[0]).read_text())
+        # T0030: the rules block keeps the trigger and names the skill.
+        self.assertIn("until the session carries it, each report's list of the user's actions "
+                      "starts with the printed `/rename` line (`ptt-take` step 4)",
+                      " ".join((ROOT / "templates/rules.md").read_text().split()))
+
+    def test_rules_block_fits_its_budget(self):
+        """T0030: the block every session loads each turn stays within 16 KB,
+        so that a project's own rules fit beside it under a 24,000-byte limit
+        per rules file. Command steps belong in their skills."""
+        text = (ROOT / "templates" / "rules.md").read_text()
+        begin = text.index("<!-- partitur rules begin")
+        end = text.index("<!-- partitur rules end -->") + len("<!-- partitur rules end -->")
+        self.assertLessEqual(len(text[begin:end].encode()), 16384)
 
     def test_rules_name_commands_in_the_sessions_tool(self):
         rules = " ".join((ROOT / "templates" / "rules.md").read_text().split())
@@ -184,12 +197,13 @@ class Repo(unittest.TestCase):
                        "mergeable as to order", "reason still holding",
                        "Merge order: <mergeable as to order"):
             self.assertIn(phrase, review)
-        for path in (("templates", "rules.md"), ("flows", "tasks.md")):
+        for path in (("project", "skills", "ptt-mktask", "SKILL.md.in"), ("flows", "tasks.md")):
             wording = text(*path)
             self.assertIn("waiting task", wording)
             self.assertIn("`depends:` gates taking", wording)
-        for path in (("templates", "rules.md"), ("flows", "requests.md")):
-            self.assertIn("records the finding in the review", text(*path))
+        self.assertIn("`depends:` gates taking", text("templates", "rules.md"))
+        for path in (("project", "skills", "ptt-pr-review", "SKILL.md.in"), ("flows", "requests.md")):
+            self.assertIn("the finding in the review", text(*path))
         self.assertIn("merge order with reasons and clearing conditions",
                       text("flows", "handoff.md"))
 
@@ -200,7 +214,9 @@ class Repo(unittest.TestCase):
             return " ".join(ROOT.joinpath(*parts).read_text().split())
         rules = text("templates", "rules.md")
         self.assertIn("right after its question line, never after another numbered list", rules)
-        self.assertIn("A number that is not an option means the user may have seen another rendering", rules)
+        self.assertIn("An answer that is not an option (a number, a label, a bare number when "
+                      "labels were shown), or an option 1 the user saw that is not the "
+                      "recommendation, means the user may have seen another rendering", rules)
         flow = text("flows", "authorization.md")
         self.assertIn("The list follows its question line directly, never another numbered list", flow)
         self.assertIn("A number that is not an option means the user may have seen another rendering", flow)
@@ -285,34 +301,34 @@ class Repo(unittest.TestCase):
         """T0021 amendment 0003: preserve the full agreed reporting rule."""
         rules = " ".join((ROOT / "templates/rules.md").read_text().split())
         expected = " ".join("""
-            - Report to the user one topic at a time, concise and to the point:
-              cut words, never parts. Read a change before reporting it. Start
-              with an overview: one line per topic, about 20 to 30 Chinese
-              characters or 15 English words, saying what happened and who acts
-              next (`PR 24 merged into master; T13 to send its done report`),
-              never only that something changed; mark the topic now taken up.
-              Then take up that topic alone: its goal in one line; where it
-              stands; and the user's part, one of three:
-              - None: say why, and who drives the work now.
-              - An action, only for what this session cannot do itself (typing in another
-                session, `/clear`, `/rename`, `/ptt-take`, a terminal it cannot reach):
-                where, and the exact text ready to paste (in session `<name>` (`<tool>`) type
-                `<command>`; in a terminal in `<directory>` run `<command>`), checked against
-                the command's own arguments; without such text, the steps and what to check.
-              - Records this session can write (its own request, reply, close, note, or
-                several at once) are a decision naming the records, carried out on AtE by
-                following each command's skill; never a command for the user to type.
-              - A decision: first its conflict, two sides (X against Y), wording
-                or behaviour, apart from the background; then the options that
-                resolve it, each with its cost and gain, as its own decision
-                list. The next topic follows the user's answer.
+            - Report to the user one topic at a time, concise and to the
+            point: cut words, never parts. Read a change before reporting it.
+            Start with an overview, one line per topic (about 20 to 30 Chinese
+            characters or 15 English words) saying what happened and who acts
+            next (`PR 24 merged into master; T13 to send its done report`),
+            never only that something changed; mark the topic taken up. Then
+            that topic alone: its goal in one line, where it stands, and the
+            user's part, one of:
+              - None: why, and who drives the work now.
+              - An action, only for what this session cannot do itself (typing
+                in another session, `/clear`, `/rename`, `/ptt-take`, a
+                terminal it cannot reach): where, and the exact text ready to
+                paste (in session `<name>` (`<tool>`) type `<command>`; in a
+                terminal in `<directory>` run `<command>`), checked against
+                the command's own arguments; without such text, the steps and
+                what to check. Records this session can write are a decision
+                (above), never a command for the user to type.
+              - A decision: first its conflict, two sides (X against Y),
+                wording or behaviour, apart from the background; then the
+                options resolving it, each with its cost and gain, as its own
+                decision list. The next topic follows the user's answer.
 
               Use short IDs without leading zeros (`PR 24`, `T13`), name a
               request with its task (`PR 29 (T18)`), and name every subject;
               no pronoun without a clear antecedent.
         """.split())
-        self.assertIn(expected + " - When the user must decide,", rules)
-        action = expected[expected.index("- An action,"):expected.index(" - A decision:")]
+        self.assertIn(expected + " - A decision list comes right after its question line,", rules)
+        action = expected[expected.index("- An action,"):expected.index(" Records this session can write")]
         for name in ("ptt-take", "ptt-resume"):
             skill = ROOT / "project/skills" / name / "SKILL.md.in"
             self.assertIn(action, " ".join(skill.read_text().split()), name)
@@ -382,25 +398,24 @@ class Repo(unittest.TestCase):
             return " ".join(ROOT.joinpath(*parts).read_text().split())
         rules = text("templates", "rules.md")
         expected = " ".join("""
-            Commits are atomic: each commit is one logical change, complete and
-            minimal. Complete: everything the change needs is in the commit,
-            including its tests and documentation, and nothing of it lies in
-            another commit. Minimal: the commit holds no other change that
-            stands on its own, even one serving the same feature (for example, a
-            refactoring the feature needs is its own commit, before the
-            feature). A request's history records these changes, not how the
-            work went. A commit that breaks completeness is folded into the
-            commit it belongs to; such commits include, but are not limited to:
-            a fixup, work in progress, a revert, a later commit changing what an
-            earlier commit of the same branch introduced, and a document entry
-            added per step instead of one entry for the result. A commit that
-            breaks minimality is split. When in doubt, keep commits separate:
-            folding them later is easier than splitting one. Check the content
-            of the commits, not only the files they touch (`git log -p
-            <main>..HEAD`). Inspect status, staged changes, and whitespace before
-            committing.
+            Commits are atomic: each is one logical change, complete and
+            minimal. Complete: everything the change needs, its tests and
+            documentation included, is in it, and nothing of it lies in
+            another commit. Minimal: it holds no other change that stands on
+            its own, even one serving the same feature (a refactoring the
+            feature needs is its own commit, before the feature). A request's
+            history records these changes, not how the work went: a fixup,
+            work in progress, a revert, a later commit changing what an
+            earlier commit of the branch introduced, a per-step document
+            entry, and the like are folded into the commit they belong to; a
+            commit holding more than one change is split. When in doubt, keep
+            commits separate: folding later is easier than splitting. Check
+            the commits' content (`git log -p <main>..HEAD`), not only their
+            files, and status, staged changes, and whitespace before
+            committing. No `Co-Authored-By` or other AI attribution in commit,
+            merge, or request texts.
         """.split())
-        self.assertEqual(rules.split("- Commits are atomic: ")[1].split(" - ")[0],
+        self.assertEqual(rules.split("- Commits are atomic: ")[1].split(" ## ")[0],
                          expected.removeprefix("Commits are atomic: "))
         submit = text("project", "skills", "ptt-pr-submit", "SKILL.md.in")
         self.assertIn("and its history atomic (rules file; `git log -p <main>..HEAD`)", submit)
@@ -447,10 +462,13 @@ class Repo(unittest.TestCase):
     def test_review_response_and_legacy_timing_in_the_skills(self):
         def text(*parts):
             return " ".join(ROOT.joinpath(*parts).read_text().split())
-        rules = text("templates", "rules.md")
-        self.assertIn("one recorded `response` before the user decides", rules)
-        self.assertIn("A merge recommendation needs no response", rules)
-        self.assertIn("For a request without the marker, use the earlier timing", rules)
+        # T0030: the review timing moved from the rules block to pr/README.md.
+        timing = text("templates", "pr-README.md")
+        self.assertIn("one recorded `response` before the user decides", timing)
+        self.assertIn("A merge recommendation needs no response", timing)
+        self.assertIn("For a request without the marker, use the earlier timing", timing)
+        self.assertIn("the response, decision, and reply follow `{{RECORDS}}/pr/README.md`",
+                      text("templates", "rules.md"))
         draft = text("project", "skills", "ptt-pr-draft-reply", "SKILL.md.in")
         self.assertIn("Brief only the departures", draft)
         self.assertIn("before the decision, give the author's stance per comment", draft)
@@ -515,20 +533,38 @@ class Repo(unittest.TestCase):
         def text(*parts):
             return " ".join(ROOT.joinpath(*parts).read_text().split())
         self.assertIn("A task's acceptance criteria include at least one check of the goal "
-                      "itself, expressed as a command where one exists; implementation "
-                      "checks alone do not establish that goal.", text("templates", "rules.md"))
+                      "itself, expressed as a command where one exists, that observes the "
+                      "outcome (what the user does and what then happens); implementation "
+                      "checks, a page loaded, an artefact present, or a request accepted do "
+                      "not establish that goal.", text("templates", "rules.md"))
         charter = text("templates", "charter.md").split("## Acceptance", 1)[1]
         self.assertIn("CHECK of the goal itself, as a command where one exists", charter)
         self.assertIn("expected result; rules file, goal acceptance", charter)
         draft = text("project", "skills", "ptt-mktask", "SKILL.md.in")
         self.assertIn("Include at least one check of the goal itself, as a command where "
                       "one exists, with its expected result (rules file, goal acceptance)", draft)
+        # T0030 amendment 0003: acceptance observes the outcome, before submitting.
+        self.assertIn("every function the Goal and Scope promise the user, each as an "
+                      "observable outcome", draft)
+        submit = text("project", "skills", "ptt-pr-submit", "SKILL.md.in")
+        self.assertIn("Before submitting, observe each acceptance criterion the request "
+                      "claims as its outcome", submit)
+        self.assertIn("states per item what was observed and how", submit)
+        review = text("project", "skills", "ptt-pr-review", "SKILL.md.in")
+        self.assertIn("a proxy is a finding, a required comment", review)
+        for wording in (submit, review):
+            self.assertIn("a headless browser acting and `tmux capture-pane` checking the effect",
+                          wording)
+            self.assertIn("never as met on a proxy", wording)
+        done = text("project", "skills", "ptt-done", "SKILL.md.in")
+        self.assertIn("this step observes nothing new", done)
+        self.assertIn("observed only on a proxy, is not met unless the user confirmed it", done)
 
     def test_required_review_overrides_record_the_users_reason(self):
         def text(*parts):
             return " ".join(ROOT.joinpath(*parts).read_text().split())
         self.assertIn("A decision that overrides a required review comment names the "
-                      "comment ID and the user's reason. Ask the user for a missing "
+                      "comment ID and the user's reason; ask the user for a missing "
                       "reason before recording or carrying out the decision.",
                       text("templates", "rules.md"))
         review = text("project", "skills", "ptt-pr-review", "SKILL.md.in")
