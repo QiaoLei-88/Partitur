@@ -1527,6 +1527,182 @@ else:
         self.assertRegex(menu, rf"1\. {i} +handover left")
         self.assertNotIn("this session is", menu)
 
+    CLAUDE_ID = "11111111-2222-4333-8444-555555555555"
+    CODEX_ID = "019a2b3c-4d5e-7f60-8172-839405162738"
+
+    def tool_homes(self, path=None):
+        """An environment whose Claude Code and Codex stores are empty
+        directories of the test, never the user's own."""
+        env = dict(os.environ, HOME=str(self.root / "home"),
+                   CODEX_HOME=str(self.root / "home" / "codex-home"))
+        env.pop("CLAUDE_CONFIG_DIR", None)
+        if path:
+            env["PATH"] = path
+        return env
+
+    def snapshot(self):
+        """What a read-only command must leave as it was: the records'
+        commits, working tree, and files (the Git index aside, which git
+        status may refresh), and every file of the tool stores."""
+        files = {str(f.relative_to(self.root)): f.read_bytes() for f in self.root.rglob("*")
+                 if f.is_file() and f.name != "index"}
+        return (run("git", "-C", str(self.rec), "log", "--all", "--format=%H").stdout,
+                run("git", "-C", str(self.rec), "status", "--porcelain", "--ignored").stdout,
+                files)
+
+    def check(self, *args, session=None, path=None):
+        before = self.snapshot()
+        out = self.ptt("handover", "--check", *args, env=self.tool_homes(path),
+                       session=session).stdout
+        self.assertEqual(self.snapshot(), before, "handover --check wrote something")
+        return out
+
+    def test_handover_check_reads_a_claude_code_transcript(self):
+        i = self.ptt("take", "integrator", session=self.CLAUDE_ID).stdout.strip()
+        missing = self.check(session=self.CLAUDE_ID)
+        self.assertRegex(missing, rf"^{i}: session \S+-intg-1-555555, ID {self.CLAUDE_ID}, ")
+        self.assertIn("Claude Code (from the recorded ID)", missing)
+        self.assertRegex(missing, r"transcript: +unknown +\(not found: .*/home/\.claude/"
+                                  rf"projects/\*/{self.CLAUDE_ID}\.jsonl")
+        self.assertIn("facts, not a verdict", missing)
+
+        def assistant(usage, **extra):
+            return dict(type="assistant", message=dict(model="m", usage=usage), **extra)
+        usage = dict(input_tokens=3, cache_read_input_tokens=200_000,
+                     cache_creation_input_tokens=14_000, output_tokens=900)
+        boundary = dict(type="system", subtype="compact_boundary",
+                        compactMetadata=dict(trigger="auto", preTokens=1, postTokens=1))
+        lines = [dict(type="user", message=dict(content="hi")),
+                 assistant(dict(usage, input_tokens=1)), boundary,
+                 dict(type="system", subtype="other"), boundary,
+                 assistant(usage),
+                 assistant(dict(usage, input_tokens=99_000), isSidechain=True),
+                 dict(type="assistant", message=dict(model="<synthetic>", usage=dict(
+                     input_tokens=0, cache_read_input_tokens=0, cache_creation_input_tokens=0))),
+                 "not json"]
+        text = "".join((json.dumps(l) if isinstance(l, dict) else l) + "\n" for l in lines)
+        text += json.dumps(assistant(dict(usage, input_tokens=5_000_000)))[:-3]  # still being written
+        transcript = self.root / "home" / ".claude" / "projects" / "-some-dir" / f"{self.CLAUDE_ID}.jsonl"
+        transcript.parent.mkdir(parents=True)
+        transcript.write_text(text)
+        out = self.check(i)
+        self.assertIn(f"transcript:      {transcript}  (found by session ID", out)
+        self.assertIn(f"stored size:     {len(text.encode()):,} bytes  (file system)", out)
+        self.assertIn("context tokens:  214,003  (the last assistant message's usage", out)
+        self.assertRegex(out, r"context window: +unknown +\(no documented source")
+        self.assertRegex(out, r"used: +unknown")
+        self.assertIn("compactions:     2  (records of type system, subtype "
+                      "compact_boundary)", out)
+        # a changed format gives unknown, never an error
+        transcript.write_text(json.dumps(assistant(dict(input=5))) + "\n")
+        self.assertRegex(self.check(i), r"context tokens: +unknown")
+        transcript.write_bytes(b"\x00\xff garbage")
+        out = self.check(i)
+        self.assertRegex(out, r"context tokens: +unknown")
+        self.assertIn("compactions:     0", out)
+        # a file found but unreadable gives unknown, never an error
+        transcript.unlink()
+        transcript.mkdir()
+        self.assertRegex(self.check(i), r"transcript: +unknown +\(unreadable: .*"
+                                        rf"{self.CLAUDE_ID}\.jsonl")
+
+    def codex_rollout(self, folder, records, name=None):
+        path = (self.root / "home" / "codex-home" / folder / "2026" / "11" / "22" /
+                (name or f"rollout-2026-11-22T09-00-00-{self.CODEX_ID}.jsonl"))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("".join(json.dumps(r) + "\n" for r in records))
+        return path
+
+    def codex_records(self, compactions=1):
+        def count(tokens, window=258_400):
+            return dict(type="event_msg", payload=dict(type="token_count", info=dict(
+                last_token_usage=dict(total_tokens=tokens), model_context_window=window,
+                total_token_usage=dict(total_tokens=10 * tokens))))
+        return ([dict(type="session_meta", payload=dict(id=self.CODEX_ID, cli_version="0"))]
+                + [count(250_000), dict(type="event_msg", payload=dict(type="token_count",
+                                                                        info=None))]
+                + [dict(type="compacted", payload=dict(message="..."))] * compactions
+                + [count(64_600), dict(type="response_item", payload=dict(type="message"))])
+
+    def test_handover_check_reads_a_codex_rollout(self):
+        w = self.ptt("take", "integrator", session=self.CODEX_ID).stdout.strip()
+        self.assertRegex(self.check(w), r"transcript: +unknown +\(not found: .*codex-home/"
+                                        rf"sessions/\*\*/rollout-\*-{self.CODEX_ID}")
+        path = self.codex_rollout("sessions", self.codex_records(compactions=2))
+        with path.open("a") as f:
+            f.write('{"type": "compacted", "payload"')       # still being written
+        out = self.check(session=self.CODEX_ID)
+        self.assertIn("Codex (from the recorded ID)", out)
+        self.assertIn(f"transcript:      {path}  (matched by session ID; "
+                      "session_meta.payload.id agrees)", out)
+        self.assertIn(f"stored size:     {path.stat().st_size:,} bytes", out)
+        self.assertIn("context tokens:  64,600  (the latest token_count event: "
+                      "info.last_token_usage.total_tokens)", out)
+        self.assertIn("context window:  258,400  (the latest token_count event: "
+                      "info.model_context_window)", out)
+        self.assertIn("used:            25%  (context tokens / window)", out)
+        self.assertIn("compactions:     2  (records of type compacted)", out)
+        # another session's header, or a changed format, gives unknown
+        records = self.codex_records()
+        records[0]["payload"]["id"] = "019a0000-0000-7000-8000-000000000000"
+        self.codex_rollout("sessions", records)
+        out = self.check(w)
+        self.assertRegex(out, r"context tokens: +unknown +\(the first record is not")
+        self.assertRegex(out, r"compactions: +unknown")
+        records = self.codex_records()
+        for r in records[1:]:
+            if r["type"] == "event_msg":
+                r["payload"]["info"] = dict(usage=1)
+        self.codex_rollout("sessions", records)
+        out = self.check(w)
+        self.assertRegex(out, r"context tokens: +unknown +\(no token_count")
+        self.assertRegex(out, r"context window: +unknown")
+        self.assertRegex(out, r"used: +unknown")
+        self.assertIn("compactions:     1", out)
+        # two files for one session: none is chosen
+        self.codex_rollout("archived_sessions", records)
+        self.assertRegex(self.check(w), r"transcript: +unknown +\(2 files match")
+        # a file found but unreadable gives unknown, never an error
+        shutil.rmtree(self.root / "home" / "codex-home" / "archived_sessions")
+        path.unlink()
+        path.mkdir()
+        self.assertRegex(self.check(w), r"transcript: +unknown +\(unreadable: .*"
+                                        rf"{self.CODEX_ID}\.jsonl")
+
+    def test_handover_check_reads_a_compressed_codex_rollout_only_with_a_decoder(self):
+        w = self.ptt("take", "integrator", session=self.CODEX_ID).stdout.strip()
+        plain = self.codex_rollout("archived_sessions", self.codex_records())
+        zstd = shutil.which("zstd")
+        if not zstd:
+            self.skipTest("no zstd program to make the compressed file")
+        run(zstd, "-q", "--rm", str(plain))
+        packed = plain.with_name(plain.name + ".zst")
+        out = self.check(w)
+        self.assertIn(f"transcript:      {packed}", out)
+        self.assertIn(f"stored size:     {packed.stat().st_size:,} bytes", out)
+        self.assertIn("context tokens:  64,600", out)
+        self.assertIn("compactions:     1", out)
+        has_module = run("python3", "-c", "import compression.zstd", check=False).returncode == 0
+        if has_module:
+            return                # Python itself decodes: no environment lacks a decoder
+        tools = self.root / "only git and python"
+        tools.mkdir()
+        for name in ("git", "python3"):
+            (tools / name).symlink_to(shutil.which(name))
+        out = self.check(w, path=str(tools))
+        self.assertIn(f"stored size:     {packed.stat().st_size:,} bytes", out)
+        self.assertRegex(out, r"context tokens: +unknown +\(no zstd decoder available\)")
+        self.assertRegex(out, r"compactions: +unknown")
+
+    def test_handover_check_without_a_known_session(self):
+        i = self.ptt("take", "integrator").stdout.strip()
+        self.assertIn("no holder is bound", self.refused("handover", "--check"))
+        self.assertIn("nobody holds nothing", self.refused("handover", "--check", "nobody"))
+        self.assertRegex(self.check(i), r"transcript: +unknown +\(no session is bound\)")
+        d = self.ptt("take", "designer", session="D").stdout.strip()
+        self.assertRegex(self.check(d), r"transcript: +unknown +\(the tool is not known")
+        self.assertIn("name the holder", self.refused("handover"))
+
     def test_inbox_quiet_never_fails(self):
         self.assertEqual(self.ptt("inbox", "--quiet").stdout, "")
         shutil.rmtree(self.rec / ".git")

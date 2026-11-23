@@ -1,0 +1,63 @@
+---
+name: ptt-handover
+description: "Advise whether clearing this session now is safe: assess, read-only, what is agreed but unrecorded and what is unfinished, show the session's size facts, and ask one decision; on AtE record and leave a handover for /clear and /ptt-resume. Typed by the user only. No arguments."
+disable-model-invocation: true
+---
+
+# Advise on clearing, and hand over on approval
+
+Typed by the user only, at any time. The command, or an AtE naming these
+records, approves the records this skill writes; here the command alone
+approves none: the assessment writes nothing, and every record waits for
+the user's AtE on the decision below (rules file). This skill never
+commits code, decides for the user, or clears the session.
+
+1. Run `<records>/bin/ptt whoami`. If no holder is bound here, report that
+   and stop; taking or resuming is the user's choice. NAME is the bound
+   holder; its status record is its task's `status.md`, or
+   `<records>/handoff/integrator.md`.
+2. Assess, read-only; write, commit, and run nothing that records:
+   - Agreed but unrecorded: what the user agreed in this conversation
+     that its status record or another record does not yet hold. Compare
+     with the records; never assume one is written.
+   - Unfinished work: a review in progress and the step it stands at; an
+     open discussion and its options; a decision asked and not answered;
+     uncommitted changes and unmerged commits in the holder's worktrees
+     (`git -C <worktree> status --short` for each worktree of its
+     branches); anything else in progress.
+   - The session's size: `<records>/bin/ptt handover --check NAME`. It
+     prints facts, each with its source or `unknown`.
+3. Report as the rules file says, as one topic: the items found under
+   each heading, or "none"; then the size facts as printed, with their
+   sources and unknowns, as facts only. Draw no verdict from the numbers:
+   no threshold, no "too large", and a compaction is normal.
+4. Ask one decision, the recommendation first, drawn from the unfinished
+   work alone:
+   - hand over now: record the agreed items, record the unfinished work,
+     leave the handover;
+   - defer until a named step is done (name it: the review finished, the
+     discussion decided, the change committed), then ask again;
+   - no decision, discuss further.
+   Recommend handing over now when nothing is mid-way, or what is mid-way
+   is fully recordable; recommend deferring when a step would be cut in
+   half (a review mid-way, a discussion before its decision), naming the
+   step. Never clear mid-review or mid-discussion only to save tokens.
+5. On AtE for handing over, and only then:
+   - write the agreed items where they belong (the status record, or the
+     record the rules give them) and record them with `<records>/bin/ptt
+     record -m "<message>" --as NAME <paths>`;
+   - write the unfinished work in a section "Unfinished" of the status
+     record (what, where it stands, its next step, by lasting references)
+     and record it the same way; remove an earlier "Unfinished" section's
+     items that are done;
+   - leave uncommitted code changes as they are and name them under
+     "Unfinished"; never commit code here;
+   - run `<records>/bin/ptt handover NAME`;
+   - give the user the lines to type, ready to paste: in Claude Code
+     `/clear`, then `/ptt-resume NAME`; in Codex, in a fresh chat,
+     `$ptt-resume NAME`.
+   On deferring, record nothing; take up the named step, within the
+   authorization it already has.
+
+In Codex invoke this skill as `$ptt-handover`; in Claude Code,
+`/ptt-handover`.

@@ -342,6 +342,41 @@ class Repo(unittest.TestCase):
 
         self.assertNotIn("pr list", text)
 
+    def test_handover_skill_assesses_read_only_and_records_only_on_ate(self):
+        """T0029: advisory, user-typed; facts without a verdict; three options;
+        records only on AtE; never a commit of code, a decision, or a clear."""
+        skill = ROOT / "project/skills/ptt-handover"
+        text = " ".join((skill / "SKILL.md.in").read_text().split())
+        self.assertIn("disable-model-invocation: true", text)
+        self.assertIn("allow_implicit_invocation: false", (skill / "agents/openai.yaml").read_text())
+        for phrase in ("here the command alone approves none: the assessment writes nothing",
+                       "every record waits for the user's AtE",
+                       "never commits code, decides for the user, or clears the session",
+                       "Assess, read-only; write, commit, and run nothing that records",
+                       "Agreed but unrecorded", "a review in progress and the step it stands at",
+                       "an open discussion and its options", "uncommitted changes",
+                       "`<records>/bin/ptt handover --check NAME`",
+                       "Draw no verdict from the numbers", "a compaction is normal",
+                       "drawn from the unfinished work alone", "- hand over now:",
+                       "- defer until a named step is done",
+                       "- no decision, discuss further.",
+                       "On AtE for handing over, and only then:",
+                       'a section "Unfinished" of the status record',
+                       "never commit code here", "run `<records>/bin/ptt handover NAME`",
+                       "`/clear`, then `/ptt-resume NAME`", "`$ptt-resume NAME`",
+                       "On deferring, record nothing"):
+            self.assertIn(phrase, text)
+        before, _, after = text.partition("On AtE for handing over, and only then:")
+        for writing in ("ptt record", "ptt handover NAME`"):
+            self.assertNotIn(writing, before.replace("ptt handover --check", ""), writing)
+            self.assertIn(writing, after)
+        rules = " ".join((ROOT / "templates/rules.md").read_text().split())
+        self.assertIn("The user may also ask at any time with `/ptt-handover`", rules)
+        flow = " ".join((ROOT / "flows/handoff.md").read_text().split())
+        self.assertIn("at any time, for a handover with `/ptt-handover`", flow)
+        for readme in ("README.md", "README.zh-CN.md"):
+            self.assertIn("`/ptt-handover`", (ROOT / readme).read_text(), readme)
+
     def test_atomic_history_is_defined_once_and_checked_by_content(self):
         def text(*parts):
             return " ".join(ROOT.joinpath(*parts).read_text().split())

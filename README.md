@@ -89,6 +89,7 @@ v0.N". A version is a tag `v0.N` or a commit.
 | see where work stands across the project and whose turn comes next | any | `/ptt-status` (Codex: `$ptt-status`), or `workspace/bin/ptt status` in a terminal; unseen items include the line to carry |
 | know what is new for a session and what waits on it | any holder | `/ptt-inbox` (with an active prompt hook, it also arrives with your next message) |
 | brief me on this session's work and what needs my decision | any holder | `/ptt-brief` |
+| know whether clearing a session now is safe, and hand it over | any holder | `/ptt-handover` (the facts, then your decision; records only on your AtE) |
 | send a note from your topic and gist | any | `/ptt-note <recipient>` (designer, integrator, or an open task's ID) |
 | continue a role after `/clear` or in a fresh session | the continuing session | `/ptt-resume <name>` (without a name, it lists the holders, the one that left a handover at its quiet point first) |
 | submit finished work for review | the task holder | `/ptt-pr-submit` |
