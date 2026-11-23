@@ -411,7 +411,7 @@ ACTOR = None                       # the holder this command writes as, when kno
 HOOK = {}                          # the prompt hook event's format and whether to skip it
 
 
-def record(message, add=(), remove=(), created=(), undo=None):
+def record(message, add=(), remove=(), created=(), undo=None, prepare=None):
     """Commit exactly `add` and `remove` (paths in the working tree, files or
     directories) as one commit, leaving everything else staged alone. The
     caller holds the lock. If staging or committing fails, `undo` runs, or
@@ -434,6 +434,8 @@ def record(message, add=(), remove=(), created=(), undo=None):
                                                    if gone else ""))
         staged.append(path)
     try:
+        if prepare:
+            prepare()
         if len(staged) < len(rel):
             git("add", "-A", "--", *[x for x in rel if x not in staged], check=False, raise_=True)
         if git("diff", "--cached", "--quiet", "--", *rel, check=False).returncode == 0:
@@ -600,13 +602,23 @@ def clean(value):
     return value
 
 
+def record_time():
+    """UTC record time, including a caller's explicit Git committer date."""
+    if os.environ.get("GIT_COMMITTER_DATE"):
+        ident = git("var", "GIT_COMMITTER_IDENT").stdout
+        stamp = int(ident.rsplit(None, 2)[1])
+    else:
+        stamp = time.time()
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(stamp))
+
+
 def add_event(d, kind, fields, body, message, also=()):
     """Write the next event in d and commit it, with the new files in `also`;
     the caller holds the lock."""
     evs = events(d)
     n = (evs[-1]["n"] if evs else 0) + 1
     path = d / f"{n:04d}-{kind}.md"
-    fields = dict(fields, event=kind, date=date.today().isoformat())
+    fields = dict(fields, event=kind, date=record_time())
     text = "---\n" + "".join(f"{k}: {clean(v)}\n" for k, v in fields.items()) + "---\n"
     if body:
         text += "\n" + body.strip() + "\n"
@@ -1725,7 +1737,7 @@ def finish(i, kind, place, fields, body, message):
          "(ptt record):\n" + dirty)
     evs = events(i["dir"])
     event = i["dir"] / f"{(evs[-1]['n'] if evs else 0) + 1:04d}-{kind}.md"
-    fields = dict(fields, event=kind, date=date.today().isoformat(),
+    fields = dict(fields, event=kind, date=record_time(),
                   **end_session(i["dir"], "closed" if kind == "close" else "cancelled"))
     text = "---\n" + "".join(f"{k}: {clean(v)}\n" for k, v in fields.items()) + "---\n"
     if body:
@@ -1829,8 +1841,19 @@ def cmd_record(a):
         need(not moved, f"{p.relative_to(REC)}: {number} is now {moved[0].relative_to(REC)} "
              "(moved by a decision); write there instead, and remove this stray copy" if moved
              else "")
-    check_record_paths(paths)
-    if not record(a.message, add=paths):
+    notes = check_record_paths(paths)
+    originals = {}
+
+    def undo():
+        for path, original in originals.items():
+            path.write_bytes(original)
+
+    def prepare():
+        for path, content in notes.items():
+            originals[path] = path.read_bytes()
+            path.write_bytes(content)
+
+    if not record(a.message, add=paths, undo=undo, prepare=prepare):
         print("nothing to record")
     if new_requests and not role_state("integrator")[0]:
         note(f"no session holds the integrator role: request {', '.join(sorted(new_requests))} "
@@ -1929,10 +1952,11 @@ def check_record_paths(paths):
     entries = iter(git("status", "-z", "--porcelain", "--untracked-files=all", "--",
                        *rel).stdout.split("\0"))
     files = []
+    sources = {}
     for e in entries:
         files.append(e[3:])
         if e[:1] in ("R", "C"):
-            next(entries, None)               # a rename's source path
+            sources[e[3:]] = next(entries)    # validate the original note's author
     requests = {}
     for f in files:
         path = Path(f)
@@ -1943,13 +1967,16 @@ def check_record_paths(paths):
             check_review_messages(directory, changes)
     places = {t[1]: t[0] for t in all_tasks()}
     known = {n for n, place in places.items() if place == "open"} | {"integrator"}
+    notes = {}
     for f in sorted(set(files)):
         parts = Path(f).parts
         if len(parts) != 3 or parts[:2] != ("handoff", "notes") or parts[2] == ".gitkeep" \
                 or not (REC / f).is_file():
             continue
+        need(not (REC / f).is_symlink(), f"{f}: a note must be a regular file")
         to = note_recipient(REC / f)
         if to in known:
+            notes[REC / f] = stamped_note(REC / f, sources.get(f, f))
             continue
         lines = (REC / f).read_text().splitlines()
         why = (f"`to: {front_matter(REC / f)[0]['to']}` names a task that is "
@@ -1961,6 +1988,34 @@ def check_record_paths(paths):
                else "no front matter")
         die(f"{f}: {why}; nothing recorded. A note begins with front matter naming its "
             f"recipient (designer, integrator, or an open task's ID such as T0007):\n{NOTE_HEADER}")
+    return notes
+
+
+def stamped_note(path, source):
+    """Validate the author against HEAD before preparing a changed note."""
+    author = ACTOR or "user"
+    previous = git("show", f"HEAD:{source}", check=False)
+    if previous.returncode == 0:
+        owner = parse_front_matter(previous.stdout)[0].get("from")
+        if not owner:
+            subject = git("--literal-pathspecs", "log", "-1", "--diff-filter=A", "--format=%s",
+                          "--", source).stdout
+            writers = re.findall(r"\bby ([A-Za-z0-9.-]+)", subject)
+            owner = writers[-1] if writers else "user"
+        need(owner == author, f"{source}: only its author {owner} may edit this note")
+    lines = path.read_bytes().decode().splitlines(keepends=True)
+    end = next((i for i in range(1, len(lines)) if lines[i].rstrip("\r\n") == "---"), None)
+    need(end is not None, f"{source}: note front matter needs a closing ---")
+    header = [lines[0]]
+    for line in lines[1:end]:
+        key, sep, value = line.partition(":")
+        if sep and key.strip() == "from":
+            need(value.strip() == author, f"{source}: from: must name the recording holder {author}")
+        elif not sep or key.strip() != "updated":
+            header.append(line)
+    newline = "\r\n" if lines[0].endswith("\r\n") else "\n"
+    header.extend([f"from: {author}{newline}", f"updated: {record_time()}{newline}"])
+    return "".join(header + lines[end:]).encode()
 
 
 def note(text):
@@ -2108,6 +2163,9 @@ def note_for(f, name, held):
     if to != ("integrator" if held == ("role", "integrator") else
               held[1]["number"] if held[0] == "task" else None):
         return False
+    author = front_matter(path)[0].get("from")
+    if author:
+        return author != name
     added = git("log", "--diff-filter=A", "--format=%s", "--", str(path.relative_to(REC)),
                 check=False).stdout
     return not re.search(rf"by {re.escape(name)}\b(?![.-])", added)
@@ -2486,6 +2544,11 @@ def status_holders(tasks):
 def record_since(path):
     # Numbered events start with their creation. A revised note is new inbox work.
     change = "AM" if path.parent == REC / "handoff/notes" else "A"
+    if path.is_file() and (change == "AM" or TASKS in path.parents or ROLES in path.parents):
+        fields = front_matter(path)[0]
+        stamp = fields.get("updated" if change == "AM" else "date", "")
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", stamp) and in_head(path):
+            return stamp
     stamp = git("--literal-pathspecs", "log", "-1", "--no-renames", f"--diff-filter={change}",
                 "--format=%ct", "--", str(path.relative_to(REC))).stdout.strip()
     if stamp:
@@ -2525,8 +2588,11 @@ def project_status():
         takeable.append(take_offer("integrator", role_name("integrator", generation + 1), "any"))
     ended = []
     for e in ended_holds(include_own=True):
-        if e["date"] and 0 <= (date.today() - date.fromisoformat(e["date"])).days < 7:
-            ended.append(dict(holder=e["name"], end=e["end"], date=e["date"],
+        day = e["date"]
+        if day and day.endswith("Z"):
+            day = datetime.fromisoformat(day[:-1] + "+00:00").astimezone().date().isoformat()
+        if day and 0 <= (date.today() - date.fromisoformat(day)).days < 7:
+            ended.append(dict(holder=e["name"], end=e["end"], date=day,
                               session_name=e["session_name"], ended_session_name=e["ended_session_name"]))
     return dict(format=1, nudges=nudges_on(), rows=rows, holders=holders, ended=ended,
                 tasks=[dict(id=tid(i["number"]), slug=i["slug"], state=i["state"],

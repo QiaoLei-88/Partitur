@@ -268,7 +268,7 @@ else:
         for field in (f"by: {holder}\n", "event: adopt\n", "amends: 0003, 0005\n",
                       "Updated the implementation and checks.\n"):
             self.assertIn(field, text)
-        self.assertRegex(text, r"date: \d{4}-\d{2}-\d{2}\n")
+        self.assertRegex(text, r"date: \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\n")
         self.assertIn("A tasks/open/T0001-probe/0006-adopt.md", adopted.stderr)
         self.assertEqual(re.findall(waiting, self.ptt("inbox", holder).stdout), ["0004-amend.md"])
         self.ptt("resume", holder, session="B")
@@ -1103,6 +1103,49 @@ else:
                  session="I")
         self.assertNotIn("to-integrator", self.ptt("inbox", i).stdout)
 
+    def test_note_stamps_and_recorded_owner(self):
+        designer = self.designer()
+        note = self.rec / "handoff/notes/probe.md"
+        note.parent.mkdir(parents=True)
+        original = "---\nto: integrator\n---\n\nFirst.\n"
+        note.write_text(original)
+        first, second = "2020-01-02T03:04:05Z", "2021-02-03T04:05:06Z"
+        for stamp in (first, second):
+            self.ptt("record", "-m", "note", str(note), "--as", designer,
+                     env=dict(os.environ, GIT_COMMITTER_DATE=stamp))
+            text = note.read_text()
+            self.assertEqual(text.count("updated:"), 1)
+            self.assertIn(f"updated: {stamp}\n", text)
+            self.assertEqual(text.count(f"from: {designer}\n"), 1)
+            note.write_text(text + "More.\n")
+        note.write_text(original)
+        self.assertIn("only its author", self.refused("record", "-m", "edit", str(note)))
+        self.assertEqual(note.read_text(), original)
+        other = note.with_name("other.md")
+        other.write_text(original.replace("to:", "from: another\nto:"))
+        self.assertIn("from: must name", self.refused("record", "-m", "edit", str(note.parent),
+                                                     "--as", designer))
+        self.assertEqual(note.read_text(), original)
+
+    def test_stamping_refuses_a_link_and_preserves_pending_notes_on_failure(self):
+        notes = self.rec / "handoff/notes"
+        notes.mkdir(parents=True)
+        target = self.root / "outside.md"
+        original = b"---\r\nto: designer\r\n---\r\n\r\nBody.\r\n"
+        target.write_bytes(original)
+        link = notes / "link.md"
+        link.symlink_to(target)
+        self.assertIn("regular file", self.refused("record", "-m", "note", str(notes)))
+        self.assertEqual(target.read_bytes(), original)
+        link.unlink()
+        note = notes / "one.md"
+        note.write_bytes(original)
+        hook = self.rec / ".git/hooks/pre-commit"
+        hook.write_text("#!/bin/sh\nexit 1\n")
+        hook.chmod(0o755)
+        self.assertIn("nothing recorded", self.refused("record", "-m", "note", str(notes)))
+        self.assertEqual(note.read_bytes(), original)
+
     def test_note_needs_a_recipient_in_front_matter(self):
         """Recording a note added or changed refuses one whose front matter
         names no role or open task, and records nothing; a deletion
@@ -1150,9 +1193,11 @@ else:
             for holder in (d, w):
                 waits = "a note to you: handoff/notes/x.md;" in self.ptt("inbox", holder).stdout
                 self.assertEqual(waits, holder == who, (to, holder))
+        stamp = re.search(r"(?m)^updated: (.+)$", (notes / "x.md").read_text())[1]
         run("git", "-C", str(self.rec), "mv", str(notes / "x.md"), str(notes / "y.md"))
-        self.assertIn("R100 handoff/notes/x.md -> handoff/notes/y.md",
-                      self.ptt("record", "-m", "renamed", str(notes)).stderr)
+        renamed = self.ptt("record", "-m", "renamed", str(notes),
+                           env=dict(os.environ, GIT_COMMITTER_DATE=stamp))
+        self.assertIn("R100 handoff/notes/x.md -> handoff/notes/y.md", renamed.stderr)
         (notes / "x.md").write_text("changed without front matter\n")
         self.assertIn("no front matter", self.refused("record", "-m", "edit", str(notes / "x.md")))
         old = notes / "old.md"                          # written before the check
@@ -1495,7 +1540,8 @@ else:
         self.assertEqual([e["end"] for e in ends], ["freed", "cancelled"])
         self.assertEqual(ends[0]["session_name"], ends[1]["session_name"])
         path, = (self.rec / "tasks/cancelled").glob("*/*-cancel.md")
-        path.write_text(path.read_text().replace(str(date.today()), str(date.today() - timedelta(days=7))))
+        old = date.today() - timedelta(days=7)
+        path.write_text(re.sub(r"(?m)^date: .+$", f"date: {old}", path.read_text()))
         self.ptt("record", "-m", "date fixture", str(path))
         self.assertEqual([e["end"] for e in json.loads(self.ptt("status", "--json").stdout)["ended"]],
                          ["freed"])
