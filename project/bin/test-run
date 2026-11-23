@@ -53,6 +53,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from typing import NamedTuple
 
 HERE = Path(__file__).resolve().parent
 REC = HERE.parent
@@ -465,6 +466,81 @@ def scan(roots, named):
     return runs
 
 
+WHOLE = "run records, named paths, and scratchpad"
+DECLARED = "declared build directories"
+INFERRED = "inferred build directories"
+
+
+class Target(NamedTuple):
+    group: str
+    path: Path
+    description: str = ""
+
+
+class Run(NamedTuple):
+    path: Path
+    owner: str
+    head: str
+    state: str
+    citations: list
+    goes: str
+    targets: list
+    invalid: list
+
+
+def invalid_note(invalid):
+    if not invalid:
+        return ""
+    count = len(invalid)
+    return f"{count} invalid declaration" + ("s" if count != 1 else "")
+
+
+def classify(run, header, state, cites, named):
+    """Disposition and candidate paths, independent of caller and disk usage."""
+    if header is None:
+        return "all", [Target(WHOLE, run)], []
+    if state == "open":
+        return "nothing (head open)", [], []
+    if state == "none":
+        if cites:
+            return "nothing (cited, no head)", [], []
+        if not named:
+            return "nothing (no head, not cited)", [], []
+    if not cites:
+        return "all", [Target(WHOLE, run)], []
+
+    declared, invalid = declared_build_dirs(run, header)
+    inferred = inferred_build_dirs(run, declared)
+    targets = [Target(DECLARED, run / rel, text) for rel, text in declared.items()]
+    targets.extend(Target(INFERRED, run / rel, reason) for rel, reason in inferred)
+    counts = [f"{len(paths)} {kind}" for kind, paths in
+              (("declared", declared), ("inferred", inferred)) if paths]
+    note = invalid_note(invalid)
+    if counts:
+        goes = "build: " + ", ".join(counts) + (f"; {note}" if note else "")
+    else:
+        goes = f"nothing ({note or 'cited, no build directory'})"
+    return goes, targets, invalid
+
+
+def inventory(headers, heads, named=(), request=None):
+    """Yield run decisions, without measuring files or generating commands."""
+    cited = citations({r.name for r, h in headers.items() if h is not None}, heads.mains)
+    for r, h in headers.items():
+        if h is None:
+            if r not in named:
+                continue
+            label, state, by, cites = "not a run record", "-", "-", []
+        else:
+            label, state, number = heads.find(h)
+            if request is not None and number != request:
+                continue
+            by = h.get("by") or "-"
+            cites = cited.get(r.name, [])
+        goes, targets, invalid = classify(r, h, state, cites, r in named)
+        yield Run(r, by, label, state, cites, goes, targets, invalid)
+
+
 def plan(a):
     """Rows and commands; nothing is executed."""
     caller = a.as_ or bound_holder()
@@ -477,98 +553,37 @@ def plan(a):
     heads = Heads()
     runs = scan([] if named and a.request is None else [a.root.resolve()], named)
     headers = {r: run_header(r) for r in runs}
-    cited = citations({r.name for r, h in headers.items() if h is not None}, heads.mains)
     seen = set()
     rows, apart = [], []
     declared_rows, inferred_rows, invalid_rows = [], [], []
-    commands = {
-        "declared build directories": [],
-        "inferred build directories": [],
-        "run records, named paths, and scratchpad": [],
-    }
-    for r in runs:
-        h = headers[r]
-        is_named = r in named
-        if h is None:
-            if not is_named:
-                continue
-            size = disk_usage(r, seen)
-            rows.append((r.name, "-", human(size), "not a run record", "-", "-", "all", size))
-            commands["run records, named paths, and scratchpad"].append(
-                (removal(r), size))
-            continue
-        label, state, number = heads.find(h)
-        if a.request is not None and number != a.request:
-            continue
-        by = h.get("by", "") or "-"
-        cites = cited.get(r.name, [])
-        size = disk_usage(r, set())
-        mine = is_named or (caller is not None and by == caller)
+    commands = {group: [] for group in (DECLARED, INFERRED, WHOLE)}
+    for run in inventory(headers, heads, named, a.request):
+        r, by, label, state, cites, goes, targets, invalid = run
+        mine = r in named or by == caller
         target_seen = seen if mine else set()
-        targets = []
-        invalid_note = ""
-        if state == "open":
-            goes = "nothing (head open)"
-        elif state == "concluded" and not cites:
-            goes = "all"
-            targets.append(("run records, named paths, and scratchpad", r,
-                            disk_usage(r, target_seen)))
-        elif state == "concluded":
-            declared, invalid = declared_build_dirs(r, h)
-            inferred = inferred_build_dirs(r, declared)
-            counts = []
-            if declared:
-                counts.append(f"{len(declared)} declared")
-            if inferred:
-                counts.append(f"{len(inferred)} inferred")
-            if invalid:
-                invalid_note = f"{len(invalid)} invalid declaration"
-                if len(invalid) != 1:
-                    invalid_note += "s"
-            if counts:
-                goes = "build: " + ", ".join(counts)
-                if invalid_note:
-                    goes += f"; {invalid_note}"
-            elif invalid_note:
-                goes = f"nothing ({invalid_note})"
-            else:
-                goes = "nothing (cited, no build directory)"
-            for relative, text in declared.items():
-                target = r / relative
-                target_size = disk_usage(target, target_seen)
-                declared_rows.append((r.name, by, text, target_size))
-                targets.append(("declared build directories", target, target_size))
-            for relative, reason in inferred:
-                target = r / relative
-                target_size, largest = disk_summary(target, target_seen, largest_limit=3)
-                inferred_rows.append((r.name, by, str(relative), reason,
+        freed = 0
+        for group, path, description in targets:
+            target_size, largest = disk_summary(
+                path, target_seen, largest_limit=3 if group == INFERRED else 0)
+            if group == INFERRED:
+                inferred_rows.append((r.name, by, str(path.relative_to(r)), description,
                                       largest_text(largest), target_size))
-                targets.append(("inferred build directories", target, target_size))
-            invalid_rows.extend(
-                (r.name, by, text, problem) for text, problem in invalid)
-        elif cites:
-            goes = "nothing (cited, no head)"
-        else:
-            if is_named:
-                goes = "all"
-                targets.append(("run records, named paths, and scratchpad", r,
-                                disk_usage(r, target_seen)))
-            else:
-                goes = "nothing (no head, not cited)"
+            elif group == DECLARED:
+                declared_rows.append((r.name, by, description, target_size))
+            if mine:
+                commands[group].append((removal(path), target_size))
+                freed += target_size
+        invalid_rows.extend((r.name, by, text, problem) for text, problem in invalid)
         if not mine:
             if targets:
                 goes = f"nothing (not yours; would go: {goes})"
             elif state == "concluded" and cites:
-                goes = f"nothing (not yours; {invalid_note or 'no build directory'})"
-        freed = 0
-        if mine:
-            for group, target, target_size in targets:
-                commands[group].append((removal(target), target_size))
-                freed += target_size
+                goes = f"nothing (not yours; {invalid_note(invalid) or 'no build directory'})"
+        cited_by = ", ".join(cites[:2]) + (f" +{len(cites) - 2}" if len(cites) > 2 else "")
+        size = freed if headers[r] is None else disk_usage(r, set())
         row = (r.name, by, human(size), label, state,
-               ", ".join(cites[:2]) + (f" +{len(cites) - 2}" if len(cites) > 2 else "")
-               if cites else "none", goes, freed)
-        (apart if state == "none" and not cites and not is_named else rows).append(row)
+               cited_by or ("-" if headers[r] is None else "none"), goes, freed)
+        (apart if state == "none" and not cites and r not in named else rows).append(row)
     return (caller, heads.notes, rows, apart, declared_rows, inferred_rows,
             invalid_rows, commands)
 
