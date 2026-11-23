@@ -4,6 +4,7 @@ each in a temporary directory.
 Run: python3 -m unittest discover -s tests   (from the repository root)
 """
 import json
+import runpy
 import hashlib
 import os
 import re
@@ -13,6 +14,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent.parent
 PROJECT_BIN = HERE / "project" / "bin"
@@ -415,9 +417,9 @@ class RunGc(unittest.TestCase):
         self.assertIn("CMakeCache.txt", out)
         inferred = out.split("\ninferred build directories:", 1)[1].split(
             "\ncommands", 1)[0]
-        other_line = next(line for line in inferred.splitlines()
-                          if line.startswith(other_cited.name))
-        self.assertIn("someone", other_line)
+        self.assertNotIn(other_cited.name, inferred)
+        other_line = next(line for line in out.splitlines() if line.startswith(other_cited.name))
+        self.assertIn("nothing (not yours; not inspected)", other_line)
         self.assertIn("pr/open/000002-wip/0001-request.md", out)
         self.assertRegex(out, r"code [0-9a-f]{7}")
         self.assertRegex(out, r"records [0-9a-f]{7}")
@@ -481,6 +483,28 @@ class RunGc(unittest.TestCase):
         self.assertIn("reported;", out)
         self.assertNotIn("commands", out)
         self.assertNotIn("ask before removing", out)
+
+    def test_detailed_inventory_visits_only_eligible_trees_once(self):
+        cited = self.cited_run(files=["build/a", "cmake/CMakeCache.txt", "keep/log"])
+        head = self.branch_commit("working")
+        self.request("open", "000002", "working", head)
+        self.make_run("open-run", "me", "working", head, files=["build/a"])
+        self.make_run("foreign-run", "other", "feat", self.base, files=["build/a"])
+        tool = runpy.run_path(str(self.records / "bin/test-run"))
+        with patch("os.scandir", wraps=os.scandir) as scan:
+            runs = list(tool["owned_inventory"]("me"))
+        record = next(r for r in runs if r.path == cited)
+        self.assertEqual({t.path for t in record.targets}, {cited / "build", cited / "cmake"})
+        visits = [Path(c.args[0]) for c in scan.call_args_list
+                  if self.runs in Path(c.args[0]).parents]
+        expected = [cited, cited / "build", cited / "cmake", cited / "keep"]
+        self.assertCountEqual(visits, expected)
+        from argparse import Namespace
+        args = Namespace(as_="me", paths=[], request=None, root=self.runs)
+        with patch("os.scandir", wraps=os.scandir) as scan:
+            tool["plan"](args)
+        self.assertCountEqual([Path(c.args[0]) for c in scan.call_args_list
+                               if self.runs in Path(c.args[0]).parents], expected)
 
     def test_task_heads(self):
         head = self.branch_commit("t1")

@@ -35,7 +35,8 @@ records commit message, or in a commit message of a main branch in pr/repos.
   apart, never in the commands unless named.
 Commands are given only for runs whose `by` is the caller (the holder bound
 to this session, or --as NAME); others' runs and runs without `by` are shown
-for information. PATHs (run records or other paths the user named) are
+for information. Sizes and inferred build directories are inspected only for
+proposed runs. A dash in the size column means the tree was not measured. PATHs (run records or other paths the user named) are
 listed alone and given commands whatever their `by`. --request N limits the table
 to runs whose head is request N. --scratch DIR lists the top-level entries of
 a session's scratchpad with their sizes and the commands that would remove
@@ -52,8 +53,9 @@ import stat
 import subprocess
 import sys
 import time
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import NamedTuple
+from typing import NamedTuple, Optional
 
 HERE = Path(__file__).resolve().parent
 REC = HERE.parent
@@ -144,72 +146,6 @@ def cmd_new(a):
 
 
 # --- gc ---------------------------------------------------------------------
-
-def disk_summary(path, seen, largest_limit=0):
-    """Allocated bytes and largest regular files under `path`, in one walk.
-    File sizes in the list are apparent sizes. Symbolic links are not
-    followed, and files already in `seen` (device, inode) are not counted."""
-    total = 0
-    largest = []
-    root = Path(path)
-    try:
-        st = os.lstat(path)
-    except OSError:
-        return 0, []
-
-    stack = [(path, st)]
-    while stack:
-        p, info = stack.pop()
-        if (info.st_dev, info.st_ino) in seen:
-            continue
-        seen.add((info.st_dev, info.st_ino))
-        total += info.st_blocks * 512
-        if largest_limit and stat.S_ISREG(info.st_mode):
-            largest.append((info.st_size, str(Path(p).relative_to(root))))
-            largest.sort(key=lambda item: (-item[0], item[1]))
-            del largest[largest_limit:]
-        if stat.S_ISDIR(info.st_mode):
-            try:
-                with os.scandir(p) as entries:
-                    for entry in entries:
-                        try:
-                            stack.append((entry.path, entry.stat(follow_symlinks=False)))
-                        except OSError:
-                            pass
-            except OSError:
-                pass
-    return total, largest
-
-
-def disk_usage(path, seen):
-    """Allocated bytes under `path`; see `disk_summary()` for the walk."""
-    return disk_summary(path, seen)[0]
-
-
-def inferred_build_dirs(run, declared=()):
-    """Inferred build directories: named build or build-*, or holding
-    CMakeCache.txt. Nothing below a declared directory is searched; an
-    ancestor of one is walked into and not inferred. A chosen inferred
-    directory ends the search below it. `declared` contains validated paths
-    relative to `run`; returns (relative path, reason) pairs."""
-    declared_paths = set(declared)
-    ancestors = {parent for path in declared_paths for parent in path.parents}
-    found = []
-    for directory, dirs, files in os.walk(run):
-        current = Path(directory).relative_to(run)
-        dirs[:] = sorted(d for d in dirs if current / d not in declared_paths)
-        if current == Path("."):
-            continue
-        reasons = []
-        if current.name == "build" or current.name.startswith("build-"):
-            reasons.append("name")
-        if "CMakeCache.txt" in files:
-            reasons.append("CMakeCache.txt")
-        if reasons and current not in ancestors:
-            found.append((current, ", ".join(reasons)))
-            dirs[:] = []
-    return sorted(found)
-
 
 def human(n):
     for unit in ("B", "K", "M", "G", "T"):
@@ -326,7 +262,10 @@ class Heads:
     """Requests, tasks, and main branches, to find a run's head."""
 
     def __init__(self):
-        self.requests, self.mains, self.tasks, self.notes = [], {}, [], []
+        self.requests, self.mains, self.notes = [], {}, []
+        self.tasks = None
+        self.primary_dirs = {}
+        self.checkout_repos = {}
         pr = sibling("pr")
         root = REC / "pr"
         if pr is None or not (root / "repos").is_file():
@@ -340,12 +279,17 @@ class Heads:
                 for name in pr.REPOS:
                     self.mains[name] = (pr.MAIN[name], (WS / pr.CHECKOUT[name]).resolve())
                 for state, d in pr.requests(root, pr.STATES):
-                    info, _ = pr.summarize(state, d)
-                    if info is None:
-                        continue
-                    heads = {pr.front_matter(p).get("head", "") for p in pr.messages(d)}
-                    self.requests.append(dict(number=d.name[:6], state=state, repo=info["repo"],
-                                              branch=info["branch"], heads=heads - {"", "?"}))
+                    fields = [pr.front_matter(p) for p in pr.messages(d)]
+                    if fields:
+                        first = fields[0]
+                        heads = {msg.get("head", "") for msg in fields}
+                        self.requests.append(dict(number=d.name[:6], state=state,
+                                                  repo=first.get("repo", "?"),
+                                                  branch=first.get("branch", "?"),
+                                                  heads=heads - {"", "?"}))
+
+    def load_tasks(self):
+        self.tasks = []
         ptt = sibling("ptt")
         if ptt is None:
             self.notes.append("no ptt beside this tool: tasks not consulted")
@@ -372,9 +316,11 @@ class Heads:
         if rc:
             return None
         for name, (_, primary) in self.mains.items():
-            rc, other = git_quiet(primary, "rev-parse", "--path-format=absolute",
-                                  "--git-common-dir")
-            if rc == 0 and other.strip() == common.strip():
+            if primary not in self.primary_dirs:
+                rc, other = git_quiet(primary, "rev-parse", "--path-format=absolute",
+                                      "--git-common-dir")
+                self.primary_dirs[primary] = other.strip() if rc == 0 else None
+            if self.primary_dirs[primary] == common.strip():
                 return name
         return None
 
@@ -382,6 +328,8 @@ class Heads:
         """The task whose worktree is `rel` (worktrees/<name>): by convention
         the task with slug <name>, the one not closed or cancelled if several
         share it; else a task whose charter or amendments name the path."""
+        if self.tasks is None:
+            self.load_tasks()
         if len(rel.parts) == 2:
             same = [t for t in self.tasks if t["slug"] == rel.parts[1]]
             live = [t for t in same if t["state"] not in ("closed", "cancelled")]
@@ -396,7 +344,9 @@ class Heads:
         is open, concluded, or none."""
         checkout = Path(h.get("checkout", "")).expanduser() if h.get("checkout") else None
         branch, commit = h.get("branch", ""), h.get("commit", "")
-        repo = self.repo_of(checkout) if checkout else None
+        if checkout and checkout not in self.checkout_repos:
+            self.checkout_repos[checkout] = self.repo_of(checkout)
+        repo = self.checkout_repos.get(checkout)
         mains = {self.mains[repo][0]} if repo else {m for m, _ in self.mains.values()}
         hits = [r for r in self.requests
                 if (repo is None or r["repo"] == repo)
@@ -471,10 +421,81 @@ DECLARED = "declared build directories"
 INFERRED = "inferred build directories"
 
 
-class Target(NamedTuple):
+@dataclass
+class Target:
     group: str
     path: Path
     description: str = ""
+    size: int = 0
+    largest: list = field(default_factory=list)
+
+    def count(self, path, info, seen):
+        inode = (info.st_dev, info.st_ino)
+        if inode in seen:
+            return
+        seen.add(inode)
+        self.size += info.st_blocks * 512
+        if self.group == INFERRED and stat.S_ISREG(info.st_mode):
+            self.largest.append((info.st_size, os.path.relpath(path, self.path)))
+            self.largest.sort(key=lambda item: (-item[0], item[1]))
+            del self.largest[3:]
+
+
+def measure_tree(root, seen, declared=None):
+    """Measure an eligible tree once. For a cited run, discover targets in
+    that same pass. Count hard links once per run and once across targets."""
+    whole = declared is None
+    declarations = {str(root / rel): Target(DECLARED, root / rel, text)
+                    for rel, text in (declared or {}).items()}
+    ancestors = {str(root / parent) for rel in (declared or {}) for parent in rel.parents}
+    found = []
+    initial = Target(WHOLE, root) if whole else None
+    try:
+        # Only an explicitly named, cited run can be a symlink at the root.
+        info = root.lstat() if whole else root.stat()
+    except OSError:
+        return None, []
+    stack = [(str(root), info, initial)]
+    run_seen = set()
+    total = 0
+    while stack:
+        path, info, target = stack.pop()
+        inode = (info.st_dev, info.st_ino)
+        if inode not in run_seen:
+            total += info.st_blocks * 512
+            run_seen.add(inode)
+        children = []
+        if stat.S_ISDIR(info.st_mode):
+            # A queued child might have been replaced by a directory symlink.
+            if path != str(root) and os.path.islink(path):
+                continue
+            try:
+                with os.scandir(path) as entries:
+                    for entry in entries:
+                        try:
+                            children.append((entry.path, entry.stat(follow_symlinks=False)))
+                        except OSError:
+                            continue
+            except OSError:
+                pass
+            if target is None:
+                target = declarations.get(path)
+                if target is None and path != str(root) and path not in ancestors:
+                    reasons = []
+                    name = os.path.basename(path)
+                    if name == "build" or name.startswith("build-"):
+                        reasons.append("name")
+                    marker = os.path.join(path, "CMakeCache.txt")
+                    if any(child == marker and not os.path.isdir(child) for child, _ in children):
+                        reasons.append("CMakeCache.txt")
+                    if reasons:
+                        target = Target(INFERRED, Path(path), ", ".join(reasons))
+                        found.append(target)
+            stack.extend((child, st, target) for child, st in reversed(sorted(children)))
+        if target is not None:
+            target.count(path, info, seen)
+    targets = [initial] if whole else list(declarations.values()) + sorted(found, key=lambda t: t.path)
+    return total, targets
 
 
 class Run(NamedTuple):
@@ -486,6 +507,7 @@ class Run(NamedTuple):
     goes: str
     targets: list
     invalid: list
+    size: Optional[int]
 
 
 def invalid_note(invalid):
@@ -495,24 +517,25 @@ def invalid_note(invalid):
     return f"{count} invalid declaration" + ("s" if count != 1 else "")
 
 
-def classify(run, header, state, cites, named):
-    """Disposition and candidate paths, independent of caller and disk usage."""
-    if header is None:
-        return "all", [Target(WHOLE, run)], []
+def classify(run, header, state, cites, named, mine, seen):
+    """Only descend into an owned candidate or a path explicitly named."""
     if state == "open":
-        return "nothing (head open)", [], []
+        return "nothing (head open)", [], [], None
     if state == "none":
         if cites:
-            return "nothing (cited, no head)", [], []
+            return "nothing (cited, no head)", [], [], None
         if not named:
-            return "nothing (no head, not cited)", [], []
+            return "nothing (no head, not cited)", [], [], None
     if not cites:
-        return "all", [Target(WHOLE, run)], []
+        size, targets = measure_tree(run, seen) if mine else (None, [])
+        return "all", targets, [], size
 
     declared, invalid = declared_build_dirs(run, header)
-    inferred = inferred_build_dirs(run, declared)
-    targets = [Target(DECLARED, run / rel, text) for rel, text in declared.items()]
-    targets.extend(Target(INFERRED, run / rel, reason) for rel, reason in inferred)
+    if mine:
+        size, targets = measure_tree(run, seen, declared)
+    else:
+        size, targets = None, []
+    inferred = [target for target in targets if target.group == INFERRED]
     counts = [f"{len(paths)} {kind}" for kind, paths in
               (("declared", declared), ("inferred", inferred)) if paths]
     note = invalid_note(invalid)
@@ -520,11 +543,12 @@ def classify(run, header, state, cites, named):
         goes = "build: " + ", ".join(counts) + (f"; {note}" if note else "")
     else:
         goes = f"nothing ({note or 'cited, no build directory'})"
-    return goes, targets, invalid
+    return goes, targets, invalid, size
 
 
-def inventory(headers, heads, named=(), request=None):
-    """Yield run decisions, without measuring files or generating commands."""
+def inventory(headers, heads, caller, named=(), request=None):
+    """Classify each header and measure the caller's candidates."""
+    seen = set()
     cited = citations({r.name for r, h in headers.items() if h is not None}, heads.mains)
     for r, h in headers.items():
         if h is None:
@@ -537,8 +561,14 @@ def inventory(headers, heads, named=(), request=None):
                 continue
             by = h.get("by") or "-"
             cites = cited.get(r.name, [])
-        goes, targets, invalid = classify(r, h, state, cites, r in named)
-        yield Run(r, by, label, state, cites, goes, targets, invalid)
+        mine = r in named or by == caller
+        goes, targets, invalid, size = classify(r, h, state, cites, r in named, mine, seen)
+        if not mine and state == "concluded":
+            if goes.startswith("nothing"):
+                goes = f"nothing (not yours; {invalid_note(invalid) or 'not inspected'})"
+            else:
+                goes = f"nothing (not yours; would go: {goes})"
+        yield Run(r, by, label, state, cites, goes, targets, invalid, size)
 
 
 def plan(a):
@@ -553,35 +583,23 @@ def plan(a):
     heads = Heads()
     runs = scan([] if named and a.request is None else [a.root.resolve()], named)
     headers = {r: run_header(r) for r in runs}
-    seen = set()
     rows, apart = [], []
     declared_rows, inferred_rows, invalid_rows = [], [], []
     commands = {group: [] for group in (DECLARED, INFERRED, WHOLE)}
-    for run in inventory(headers, heads, named, a.request):
-        r, by, label, state, cites, goes, targets, invalid = run
-        mine = r in named or by == caller
-        target_seen = seen if mine else set()
+    for run in inventory(headers, heads, caller, named, a.request):
+        r, by, label, state, cites, goes, targets, invalid, size = run
         freed = 0
-        for group, path, description in targets:
-            target_size, largest = disk_summary(
-                path, target_seen, largest_limit=3 if group == INFERRED else 0)
-            if group == INFERRED:
-                inferred_rows.append((r.name, by, str(path.relative_to(r)), description,
-                                      largest_text(largest), target_size))
-            elif group == DECLARED:
-                declared_rows.append((r.name, by, description, target_size))
-            if mine:
-                commands[group].append((removal(path), target_size))
-                freed += target_size
+        for target in targets:
+            if target.group == INFERRED:
+                inferred_rows.append((r.name, by, str(target.path.relative_to(r)), target.description,
+                                      largest_text(target.largest), target.size))
+            elif target.group == DECLARED:
+                declared_rows.append((r.name, by, target.description, target.size))
+            commands[target.group].append((removal(target.path), target.size))
+            freed += target.size
         invalid_rows.extend((r.name, by, text, problem) for text, problem in invalid)
-        if not mine:
-            if targets:
-                goes = f"nothing (not yours; would go: {goes})"
-            elif state == "concluded" and cites:
-                goes = f"nothing (not yours; {invalid_note(invalid) or 'no build directory'})"
         cited_by = ", ".join(cites[:2]) + (f" +{len(cites) - 2}" if len(cites) > 2 else "")
-        size = freed if headers[r] is None else disk_usage(r, set())
-        row = (r.name, by, human(size), label, state,
+        row = (r.name, by, human(size) if size is not None else "-", label, state,
                cited_by or ("-" if headers[r] is None else "none"), goes, freed)
         (apart if state == "none" and not cites and r not in named else rows).append(row)
     return (caller, heads.notes, rows, apart, declared_rows, inferred_rows,
@@ -639,7 +657,8 @@ def cmd_gc(a):
         if not entries:
             print("  empty or not found")
         for p in entries:
-            size = disk_usage(p, set())
+            size, _ = measure_tree(p, set())
+            size = size or 0
             print(f"  {human(size):>7}  {p.name}{'/' if p.is_dir() and not p.is_symlink() else ''}")
             commands["run records, named paths, and scratchpad"].append(
                 (removal(p), size))
@@ -658,33 +677,32 @@ def print_commands(commands):
         for command, _ in items:
             print(f"  {command}")
 
-def owned_inventory(owner=None):
-    """Read only identified creators' runs, optionally just one holder's."""
+
+def owned_inventory(owner):
+    """Inspect the reporting holder's eligible runs."""
     headers = {}
     for path in scan([WS / "test-runs"], []):
         header = run_header(path)
         by = (header or {}).get("by")
-        if by and by not in ("-", "unknown") and (owner is None or owner == by):
+        if by == owner:
             headers[path] = header
     if headers:
-        yield from inventory(headers, Heads())
+        yield from inventory(headers, Heads(), owner)
 
 
 def report_done_cleanup(owner):
     """Print this holder's open heads and reviewable commands after done."""
-    seen = set()
     commands = {group: [] for group in (DECLARED, INFERRED, WHOLE)}
     for run in owned_inventory(owner):
         if run.state == "open":
             print(f"{run.path.name}: kept (head open: {run.head})")
         if run.targets:
             print(f"{run.path.name}: {run.goes}")
-            for group, path, _ in run.targets:
-                commands[group].append((removal(path), disk_usage(path, seen)))
+            for target in run.targets:
+                commands[target.group].append((removal(target.path), target.size))
     if any(commands.values()):
         print_commands(commands)
         print("Report these candidates to the user and ask before removing them.")
-
 
 
 def main():
