@@ -29,7 +29,7 @@ Read `<records>/bin/pr show N`, including the first message, latest review
 and any decision for that round. A merge, reject or withdrawal ends the
 reply even if the request has not yet moved.
 
-**Before the decision.** For a request marked `review_flow: response`,
+**Responding to the review.** For a request marked `review_flow: response`,
 only a review recommending `changes-requested` takes a response. Check the
 reviewed code. Record one `MMMM-response.md` for this review, by the
 request author, at the next free message number. Use the header below.
@@ -42,7 +42,12 @@ Record just this file with `<records>/bin/ptt record --as NAME -m
 authorizes the response alone, whether it reaches the author through an
 inbox, prompt hook or nudge. If the round already
 has a response or decision, reread it; never send a second response.
-Leave the decision question to the integrator.
+A decision with `condition: author-agrees` still takes a response to its
+cited review. Set `stance` to `agree` or the space-separated disputed
+comment IDs (required or optional). After recording agreement, carry out
+the approved changes and reply directly. With disputes, the undisputed
+changes stand; wait for the user's decision on the disputed IDs. An
+unconditional early decision closes the response step.
 
 ```markdown
 ---
@@ -53,6 +58,7 @@ author: requester
 session: <request holder>
 date: <YYYY-MM-DD>
 review: RRRR
+stance: <agree or disputed IDs, for example C2 C4>
 head: <reviewed head>
 ---
 ```

@@ -55,13 +55,13 @@ current states and merge order.
 
 A nudge (a cross-session message "new in your inbox", see `/ptt-inbox`)
 starts steps 1-6 for a request waiting for review. A response notice
-starts only the decision question in step 6.
+starts the decision question in step 6 only if a user decision is pending.
 
 At the start of an integration session, read `<records>/handoff/integrator.md`.
 
 1. Read the whole conversation in order: `<records>/bin/pr show N`. Review
-   only if `pr list` says "waiting for review". For a response or a review
-   awaiting decision, go to the question in step 6 without writing another
+   only if `pr list` says "waiting for review". For a response or review
+   awaiting a user decision, go to the question in step 6 without writing another
    review. While waiting for the author, return unless the user chooses
    to decide early. For a decision already recorded, report its status and stop.
 2. Take `head` and `base` from the latest requester message giving each.
@@ -129,9 +129,14 @@ At the start of an integration session, read `<records>/handoff/integrator.md`.
    `<records>/bin/ptt record -m "pr NNNNNN: review MMMM" <file>`.
    **Decision question.** In requests marked `review_flow: response`, a
    changes-requested review first goes to the author. After recording
-   the review, stop for that response unless the user chooses to decide
-   early. Read the review and response together. When the author agrees
-   as reviewed, ask once, here, in about three lines:
+   the review, offer "Changes as in review R if the author agrees" as the
+   early approval option. On AtE, record that
+   conditional decision immediately (step 7). Otherwise wait for the
+   response or follow the user's unconditional early decision.
+   An agreeing response to the conditional decision ends the user's step;
+   ask nothing. If disputed, only the listed IDs need a decision; the
+   others stand. Without conditional approval, read both records. When the
+   author agrees as reviewed, ask once, here, in about three lines:
 
    ```
    Decide PR N (task), review R?
@@ -179,6 +184,12 @@ At the start of an integration session, read `<records>/handoff/integrator.md`.
    Obtain any missing reason from the user before recording the decision.
    Reread this round for a response that arrived since the question. Record
    only the user's actual decision; surface any new dispute it leaves open.
+   For conditional approval of an unanswered review, add
+   `condition: author-agrees`, `review: RRRR` and `response: none`.
+   If a response arrived first, agreement already satisfies the condition;
+   record the ordinary decision citing that response without asking again.
+   If it disputes IDs, retain the approval of undisputed changes in the
+   decision brief and ask only about the outstanding IDs.
    Then write `MMMM-decision.md` and record it before anything else:
    `<records>/bin/ptt record -m "pr NNNNNN: decision <merge|changes
    requested|reject|withdraw>" <file>`. Then:

@@ -57,7 +57,10 @@ Rules:
   views and options. No rebuttal review. A merge recommendation needs no
   response. The user may decide early; the decision records that no
   response was received (`response: none`; otherwise it cites the
-  response number). A decision requesting changes authorizes the author to
+  response number). With `condition: author-agrees`, the decision cites
+  the review and the author still responds. Agreement activates the
+  approved changes and reply immediately; only disputed IDs return to
+  the user. A decision requesting changes authorizes the author to
   carry out and record the approved reply. Brief only departures from the
   response with `ptt-pr-draft-reply` (without a response, brief any
   changes the decision leaves open). Reply and re-review report only

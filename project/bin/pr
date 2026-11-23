@@ -97,6 +97,29 @@ def find(root, number):
     return found[0]
 
 
+def review_comments(body):
+    """Comment IDs and priorities from the review template, in review order."""
+    section = re.search(r"^## Comments[ \t]*$", body, re.MULTILINE)
+    if section:
+        body = re.split(r"^## ", body[section.end():], maxsplit=1, flags=re.MULTILINE)[0]
+    return dict(re.findall(r"^(?:[-*] )?(?:\*\*)?(C[0-9]+) \((required|optional)\)(?:\*\*)?:",
+                           body, re.MULTILINE))
+
+
+def conditional(fields):
+    return fields.get("kind") == "decision" and fields.get("condition") == "author-agrees"
+
+
+def response_stance(fields):
+    stance = fields.get("stance", "")
+    if stance == "agree":
+        return "agrees", []
+    ids = stance.split()
+    if ids and all(re.fullmatch(r"C[0-9]+", value) for value in ids):
+        return "disputes", ids
+    return "unknown", []
+
+
 def summarize(state, d):
     msgs = messages(d)
     if not msgs:
@@ -105,19 +128,37 @@ def summarize(state, d):
     info = {"base": first.get("base", "?"), "head": first.get("head", "?"),
             "title": first.get("title", "?"), "branch": first.get("branch", "?"),
             "repo": first.get("repo", "?"), "task": first.get("task", "-") or "-"}
+    review = None
+    previous = last = first
     for p in msgs[1:]:
-        fm = front_matter(p)
-        if fm.get("author") == "requester" and fm.get("kind") != "response":
+        previous, last = last, front_matter(p)
+        if last.get("kind") == "review":
+            review = (p, last.get("recommendation"))
+        if last.get("author") == "requester" and last.get("kind") != "response":
             for key in ("base", "head"):
-                if fm.get(key):
-                    info[key] = fm[key]
-    last = front_matter(msgs[-1])
+                if last.get(key):
+                    info[key] = last[key]
     latest = f"{msgs[-1].stem} by {last.get('author', '?')}"
     kind = last.get("kind", "")
+    marked = first.get("review_flow") == "response"
+    conditional_response = marked and kind == "response" and conditional(previous)
+    stance, disputes = response_stance(last) if kind == "response" else ("none", [])
     actor = step = None
     if state != "open":
         status = state
-    elif first.get("review_flow") == "response" and kind in ("review", "response"):
+    elif marked and conditional(last):
+        status = "waiting for the author's response"
+        actor = "requester"
+    elif conditional_response:
+        if stance == "agrees":
+            status = "changes decided (the author)"
+            actor = "requester"
+        else:
+            status = "waiting for decision"
+            if disputes:
+                status += " on " + ", ".join(disputes)
+            actor = "user"
+    elif marked and kind in ("review", "response"):
         if kind == "review" and last.get("recommendation") == "changes-requested":
             status = "waiting for the author's response"
             actor = "requester"
@@ -141,6 +182,16 @@ def summarize(state, d):
         actor = "integrator"
     else:
         status = f"unknown ({msgs[-1].name})"
+    info["detail"] = None
+    if actor == "user" and review:
+        path, recommendation = review
+        comments = review_comments(path.read_text())
+        required = [comment for comment, priority in comments.items() if priority == "required"
+                    and (not conditional_response or comment in disputes)]
+        if recommendation not in ("changes-requested", "merge", "reject"):
+            recommendation = "unknown"
+        info["detail"] = dict(review=path.name[:4], recommendation=recommendation,
+                              required=required, author=stance, disputed=disputes)
     info.update(latest=latest, step=step or status, actor=actor, requester=first.get("session"),
                 message=msgs[-1].name, kind=kind, author=last.get("author"),
                 writer=last.get("session") or last.get("recorded_by"))

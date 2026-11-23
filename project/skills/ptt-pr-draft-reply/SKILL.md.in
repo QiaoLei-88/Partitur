@@ -28,6 +28,9 @@ A follow-up is a new request (`/ptt-pr-submit`).
    review of a marked request takes a response under `/ptt-pr-reply`;
    this draft command does not record it.
 2. For `review_flow: response`, compare the decision with the response.
+   A conditional decision still awaiting a response goes to
+   `/ptt-pr-reply`. Agreement activates it directly; with disputes, wait
+   for the decision on those IDs before briefing departures.
    When they agree, the decision already authorizes the changes and reply.
    Brief only the departures: the affected IDs, changed approach, commits
    and verification. With no response, brief only choices left open by

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- `ptt status` shows which review and comment IDs await a decision, with the
+  author's stance. JSON format 1 includes these details in `rows[].detail`.
+- Approve changes as reviewed if the author agrees. Agreement authorizes the
+  reply immediately. Only disputed comment IDs return to the user.
 - `ptt status --json` includes `holders[].resume[]` with arguments for
   starting a fresh session for each holder in a permitted tool.
 - `ptt status` shows how long each step has waited. In JSON format 1,

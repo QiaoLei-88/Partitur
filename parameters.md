@@ -58,6 +58,22 @@ Changing one of these means changing the tools or skills that use it.
 | Skills | `ptt-take`, `ptt-resume`, `ptt-leave`, `ptt-whoami`, `ptt-status`, `ptt-inbox`, `ptt-mktask`, `ptt-done`, `ptt-close`; `ptt-pr-submit`, `ptt-pr-draft-reply`, `ptt-pr-reply`, `ptt-pr-review`, `ptt-pr-cleanup`; `ptt-disk` | G1, C1 |
 | Tools | `<records>/bin/ptt` (roles and tasks), `bin/pr` (requests), `bin/test-run` | |
 
+## Review messages
+
+On a request marked `review_flow: response`, every new response cites
+`review` (four-digit review number) and `head` (reviewed SHA). Its
+`stance` is `agree` or a space-separated list of distinct disputed IDs
+from that review's `C1 (required):` or `C2 (optional):` comment lines.
+Previously recorded responses remain valid.
+
+For "changes as reviewed if the author agrees", record a
+`changes-requested` decision with `condition: author-agrees`, the same
+`review` and `head`, and `response: none`. The author's one response
+follows. Agreement authorizes the changes and reply immediately. With
+disputes the undisputed changes stand; a subsequent decision covers only
+the disputed IDs and cites the response number. Without the condition an
+early decision closes the response step.
+
 ## Project status
 
 `<records>/bin/ptt status --json` writes one JSON object to stdout. It
@@ -71,13 +87,27 @@ does not identify a tool.
 | Field | Contents |
 | --- | --- |
 | `format`, `nudges` | Integer `1`; boolean project-wide nudge setting. |
-| `rows[]` | `item` (short label), `step` (what happens next), `actor` (holder name, user, vacant role/task or unknown). User rows precede rows grouped by actor. `seen` is false for an event new to that actor's inbox, true for a known inbox event outside its unread items, null for a user, unbound actor, or step without an inbox event. `carry` gives the exact manual line when unseen, otherwise null. For an unseen item, `carry_command` has the target `tool` and ready-to-paste `text` (for example `$ptt-inbox` for `codex`). An unknown tool has null text and a manual fallback in `carry`. For other rows `carry_command` is null. On a request marked `review_flow: response`, a changes-requested review waits on its author until the response is recorded or the user decides early. A response waits on the user. Unmarked requests retain the author's stance in conversation. |
+| `rows[]` | `item` (short label), `step` (what happens next), `actor` (holder name, user, vacant role/task or unknown). User rows precede rows grouped by actor. `seen` is false for an event new to that actor's inbox, true for a known inbox event outside its unread items, null for a user, unbound actor, or step without an inbox event. `carry` gives the exact manual line when unseen, otherwise null. For an unseen item, `carry_command` has the target `tool` and ready-to-paste `text` (for example `$ptt-inbox` for `codex`). An unknown tool has null text and a manual fallback in `carry`. For other rows `carry_command` is null. On a request marked `review_flow: response`, a changes-requested review waits on its author until the response is recorded or the user decides early. A response waits on the user unless a conditional decision already covers the changes. Unmarked requests retain the author's stance in conversation. |
 | `holders[]` | Live `name`, `role` and/or `task` (null when inapplicable), `kind`, `slug`, numeric `level`, `supervisor`, `session_id`, `session_name` (nullable), inferred `tool` identifier, and integer `unseen` count. |
 | `ended[]` | Ending events today and the preceding six local calendar dates, with `holder`, `date` (YYYY-MM-DD), `end` (closed, left, freed, cancelled), last live `session_name` and recorded `ended_session_name` (nullable). |
 | `tasks[]` | All tasks with canonical `id`, `slug`, `state`, current `holder` (nullable), and ID lists `depends` and `blocked_by`. |
 | `takeable[]` | `take` argument, next `holder` name and `start` object mapping each permitted tool’s display name to its complete command. In `launch[]`, each entry has a `tool` identifier and `args`, an ordered array of strings after the executable. In the workspace root, run the configured executable for that tool with these arguments unchanged. For example, `{"tool":"codex","args":["$ptt-take 12.1"]}` passes one argument. |
 | `holders[].resume[]` | Arguments to start a fresh session that continues the named holder from the workspace root. Each entry has the same fields as a launch entry. Pass its `args` unchanged to the executable for its `tool`. A task offers its permitted tools, including any restriction from an amendment. The designer and integrator offer all known tools. Claude Code takes `-n`, the session name without its hash, and `/ptt-resume NAME`. Codex takes one argument, `$ptt-resume NAME`. |
 | `requests[]` | Open requests with integer `number`, `title`, recorded `task` and `repo`, protocol `step`, latest message `kind` and `author`, original `requester` and latest recording holder `writer` (nullable). |
+
+`rows[].detail` is null except for a request waiting on the user's review
+decision. Its object contains only structured facts:
+
+| Field | Meaning |
+| --- | --- |
+| `review` | Four-digit number of this round's review. |
+| `recommendation` | `changes-requested`, `merge`, `reject`, or `unknown` for an unrecognized value. |
+| `required` | Required comment IDs in review order. After a conditional decision, only required IDs still in dispute. |
+| `author` | `none` (no recorded response yet), `agrees`, `disputes`, or `unknown` (a response without a recognized structured stance). |
+| `disputed` | Disputed IDs in response order, including optional comments; empty otherwise. |
+
+The terminal report puts these facts on one line under the step. "No
+read receipt" means the step has no applicable inbox read marker.
 
 `rows[].since` is the UTC commit time of the records event that started the
 current step, in ISO 8601 (for example, `2026-11-22T09:30:00Z`). For a

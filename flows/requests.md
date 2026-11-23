@@ -64,7 +64,9 @@ repository, and a table maps repositories to checkouts and main branches
    any different intended change. The integrator asks once, about the
    disputed items only, or offers changes as reviewed when all agree.
    There is no rebuttal review. A decision may precede the response;
-   write `response: none` in that decision. A merge recommendation goes
+   write `response: none` in that decision. With conditional approval,
+   the author still responds: agreement authorizes the reply immediately,
+   while only disputed IDs come back to the user. A merge recommendation goes
    directly to decision. The decision authorizes the specified changes
    and reply. Brief only departures from the response; reply and re-review
    report only departures from the approved changes (C7, proposed timing).
@@ -101,7 +103,9 @@ repository, and a table maps repositories to checkouts and main branches
 | --- | --- |
 | request, reply | integrator: review |
 | changes-requested review on a marked request | author: record one response (user may decide early) |
-| response, merge or reject recommendation | user: decide |
+| conditional decision awaiting a response | author: record one response |
+| response to a conditional decision | agreement: author replies; disputes: user decides on those IDs |
+| ordinary response, merge or reject recommendation | user: decide |
 | legacy review | author: stance in conversation, then user: decide |
 | decision recorded, not yet carried out | integrator: merge or move the directory |
 | decision: changes requested | requester: reply |
