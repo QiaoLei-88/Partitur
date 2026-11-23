@@ -945,18 +945,23 @@ def rename_line(name):
     return f"In Claude Code, {claude}; in Codex, {codex}"
 
 
-def take_offer(what, holder, tool):
+def start_lines(command, holder, tool):
     """Start lines for people and the corresponding argument vectors for launchers."""
     name = f"{project_code()}-{holder_code(holder)}"
     lines, launch = {}, []
     if tool in ("any", "claude"):
-        prompt = f"/ptt-take {what}"
+        prompt = f"/{command}"
         lines[TOOL_LABELS["claude"]] = f'claude -n {name} "{prompt}"'
         launch.append(dict(tool="claude", args=["-n", name, prompt]))
     if tool in ("any", "codex"):
-        prompt = f"$ptt-take {what}"
+        prompt = f"${command}"
         lines[TOOL_LABELS["codex"]] = f"codex '{prompt}'"
         launch.append(dict(tool="codex", args=[prompt]))
+    return lines, launch
+
+
+def take_offer(what, holder, tool):
+    lines, launch = start_lines(f"ptt-take {what}", holder, tool)
     return dict(take=what, holder=holder, start=lines, launch=launch)
 
 
@@ -2377,6 +2382,8 @@ def status_holders(tasks):
     for name, held, d in live:
         items = set()
         identity = holder_identity(name, held)
+        permitted = "any" if identity["role"] else held[1]["tool"]
+        _, identity["resume"] = start_lines(f"ptt-resume {name}", name, permitted)
         identity["unseen"] = len(news(name, held, inbox_base(name, d), items=items))
         holders.append(identity)
         unread[name] = items
