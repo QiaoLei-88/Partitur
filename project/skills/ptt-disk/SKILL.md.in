@@ -16,14 +16,21 @@ scratchpad to clean up, do it, whatever their `by:`, and use
 `test-run gc PATH...` to inventory them. The rules below limit only what a
 session proposes by itself.
 
+Run records: `test-run new` records the run's creator (`by:`). A session
+proposes removal only for its own runs (`test-run gc`, `/ptt-disk`, at
+`/ptt-done` and after a decision), as static removal commands run only on
+the user's AtE.
+
 ## Inventory (read-only)
 
 1. Run records: `<records>/bin/test-run gc --scratch <scratchpad>` (add the
    paths the user named; `--as <name>` when this session is not bound). It
    shows every run with its head, citations, and what may go, and gives
-   commands only for runs whose `by:` is you: a run whose head (request or
-   task) is open stays whole; once it is concluded, a run cited nowhere goes
-   whole and a cited one only its declared and inferred build directories.
+   commands only for runs whose `by:` is you: a run whose head (its
+   request, else the task of its worktree) is open stays whole; once it is
+   concluded, a run nobody cites may go whole and a cited one keeps all but
+   its declared and inferred build directories (named `build` or `build-*`,
+   or holding `CMakeCache.txt`).
    The table gives each inferred directory's reason, size, and largest files;
    inspect each inferred directory of your own runs before proposing it, and
    leave out anything holding evidence. Runs of others, runs without `by:`,

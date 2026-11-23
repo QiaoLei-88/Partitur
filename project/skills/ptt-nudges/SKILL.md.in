@@ -19,3 +19,18 @@ before sends nothing on the idle notice. Already queued Codex notices
 remain queued; their recipients check the switch before acting. Nothing
 is lost: the inbox and the unseen items in `<records>/bin/ptt who` show
 every item. Turning nudges on sends nothing for earlier items.
+
+## How nudges travel
+
+Taking or resuming names the session `<project>-<holder>-<hash>`, recorded
+once; the user gives the session that name with the printed `/rename` line,
+so that Claude Code nudges reach it (they use live names, never ended
+names); Codex nudges use the recorded UUID. A writer follows the lines `ptt`
+prints after recording: in Claude Code (`nudge:`), one nudge per target per
+turn naming its latest records, sent on the target's idle notice, then one
+line to the user, `nudged <session> (records <commit>)`, with no report or
+new topic. Between Codex sessions, `ptt` queues notices by recorded UUID
+(`queued:`); acceptance is not delivery, and a closed session may receive a
+notice on resume. Queue failures leave the record in place and require
+manual transfer (`carry:`); report needed sandbox approvals. Other tool
+pairs and machines use manual transfer.

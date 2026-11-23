@@ -16,7 +16,8 @@ acts with `--as user`.
 1. Check the done report and `status.md` (`<records>/bin/ptt show <N>`)
    against each acceptance criterion and the records they cite; report.
 2. All met: `<records>/bin/ptt close <N> --as <name>` (moves it to
-   `tasks/done/`; a `design` task closes only when all its subtasks are
+   `tasks/done/`, where it stays as history, as cancelled tasks do in
+   `cancelled/`; a `design` task closes only when all its subtasks are
    closed or cancelled). A criterion not met: do not close; report what is
    missing and ask `1. Reopen` (the missing criteria) / `2. No decision,
    discuss further`, your

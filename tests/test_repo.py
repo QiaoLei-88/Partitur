@@ -107,14 +107,14 @@ class Repo(unittest.TestCase):
         for name in ("ptt-done", "ptt-leave", "ptt-pr-review", "ptt-pr-cleanup"):
             text = (ROOT / "project" / "skills" / name / "SKILL.md.in").read_text()
             self.assertIn("ptt-disk", text, name)
-        # T0010 amendment 0008: the rules block says the same as the skills.
+        # T0010 amendment 0008; T0030 moved the cleanup rules from the rules
+        # block to ptt-disk, which the block names.
         rules = " ".join((ROOT / "templates" / "rules.md").read_text().split())
-        self.assertIn("`test-run new` records the run's creator (`by:`)", rules)
-        self.assertIn("a run nobody cites may go whole and a cited one keeps all but its declared and inferred build directories", rules)
+        self.assertIn("Removing run records follows `ptt-disk`.", rules)
+        self.assertIn("`test-run new` records the run's creator (`by:`)", disk)
+        self.assertIn("a run nobody cites may go whole and a cited one keeps all but its declared and inferred build directories", disk)
         self.assertIn("`builds:` accepts one path or a block list of paths relative to the run directory", rules)
-        self.assertIn("a session inspects its own inferred directories before proposing them", rules)
-        self.assertIn("as static removal commands run only on the user's AtE", rules)
-        self.assertIn("Run records or a scratchpad the user names, any session removes.", rules)
+        self.assertIn("as static removal commands run only on the user's AtE", disk)
         self.assertIn("a task's: `worktrees/<task slug>`", rules)
         self.assertIn("`by:`", evidence)
         self.assertIn("worktrees/<task slug>", evidence)
@@ -148,12 +148,16 @@ class Repo(unittest.TestCase):
             with `ListAgents` before each report and repeats the item until it matches;
             Codex, which cannot check, gives it once.
         """.split())
-        paths = ["templates/rules.md", "project/skills/ptt-take/SKILL.md.in",
+        paths = ["project/skills/ptt-take/SKILL.md.in",
                  "project/skills/ptt-resume/SKILL.md.in"]
         for path in paths:
             self.assertIn(expected, " ".join((ROOT / path).read_text().split()), path)
         self.assertIn("Introduce any decision options with their own question line",
-                      (ROOT / paths[1]).read_text())
+                      (ROOT / paths[0]).read_text())
+        # T0030: the rules block keeps the trigger and names the skill.
+        self.assertIn("until the session carries it, each report's list of the user's actions "
+                      "starts with the printed `/rename` line (`ptt-take` step 4)",
+                      " ".join((ROOT / "templates/rules.md").read_text().split()))
 
     def test_rules_name_commands_in_the_sessions_tool(self):
         rules = " ".join((ROOT / "templates" / "rules.md").read_text().split())
@@ -184,12 +188,13 @@ class Repo(unittest.TestCase):
                        "mergeable as to order", "reason still holding",
                        "Merge order: <mergeable as to order"):
             self.assertIn(phrase, review)
-        for path in (("templates", "rules.md"), ("flows", "tasks.md")):
+        for path in (("project", "skills", "ptt-mktask", "SKILL.md.in"), ("flows", "tasks.md")):
             wording = text(*path)
             self.assertIn("waiting task", wording)
             self.assertIn("`depends:` gates taking", wording)
-        for path in (("templates", "rules.md"), ("flows", "requests.md")):
-            self.assertIn("records the finding in the review", text(*path))
+        self.assertIn("`depends:` gates taking", text("templates", "rules.md"))
+        for path in (("project", "skills", "ptt-pr-review", "SKILL.md.in"), ("flows", "requests.md")):
+            self.assertIn("the finding in the review", text(*path))
         self.assertIn("merge order with reasons and clearing conditions",
                       text("flows", "handoff.md"))
 
@@ -447,10 +452,13 @@ class Repo(unittest.TestCase):
     def test_review_response_and_legacy_timing_in_the_skills(self):
         def text(*parts):
             return " ".join(ROOT.joinpath(*parts).read_text().split())
-        rules = text("templates", "rules.md")
-        self.assertIn("one recorded `response` before the user decides", rules)
-        self.assertIn("A merge recommendation needs no response", rules)
-        self.assertIn("For a request without the marker, use the earlier timing", rules)
+        # T0030: the review timing moved from the rules block to pr/README.md.
+        timing = text("templates", "pr-README.md")
+        self.assertIn("one recorded `response` before the user decides", timing)
+        self.assertIn("A merge recommendation needs no response", timing)
+        self.assertIn("For a request without the marker, use the earlier timing", timing)
+        self.assertIn("the response, decision, and reply follow `{{RECORDS}}/pr/README.md`",
+                      text("templates", "rules.md"))
         draft = text("project", "skills", "ptt-pr-draft-reply", "SKILL.md.in")
         self.assertIn("Brief only the departures", draft)
         self.assertIn("before the decision, give the author's stance per comment", draft)

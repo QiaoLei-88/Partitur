@@ -10,6 +10,15 @@ The command, or an AtE naming these records, approves the note this skill
 writes; the work it proposes still needs AtE (rules file). This is a
 user-invoked command, not a step for sessions to invoke themselves.
 
+A temporary note (`<records>/handoff/notes/<topic>.md`) names its
+recipient in a `to:` field of its front matter (`designer`, `integrator`, or
+an open task's ID), required for a new note: `ptt record` refuses a note
+without one (an older note without one goes to the designer), and `ptt
+inbox` shows it to the recipient while it exists. Only its author edits it;
+the recipient deletes it once read and any outcome recorded where it
+belongs, its author may withdraw it, and the root designer may delete a
+stale one (`rm`, then `ptt record`; its text stays reachable by commit).
+
 1. From the user's topic, gist, and conversation, write the note in your
    own words. Ask only if the recipient or intended message is missing.
    Preserve the distinction between a proposal and an agreed decision.
@@ -22,7 +31,7 @@ user-invoked command, not a step for sessions to invoke themselves.
    ---
    ```
 
-   Use the requested recipient; `ptt record` validates it. A correction
+   Use the requested recipient. A correction
    goes in a new note identifying the earlier one. Leave the earlier note
    in place for its recipient.
 2. Record at once with `<records>/bin/ptt record -m "note: <topic>"

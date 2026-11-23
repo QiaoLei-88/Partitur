@@ -84,7 +84,8 @@ At the start of an integration session, read `<records>/handoff/integrator.md`.
    clearing condition being met from a reason being invalidated: the
    latter needs the designer's resolution before recommending merge.
    A charter without the section is "not stated"; check overlap as before.
-   A request with no task is also "not stated".
+   A request with no task is also "not stated". Record the finding in the
+   review (`Merge order:` below).
 4. Review `<base>..<head>` (later rounds: the commits since the last
    reviewed head, and the answers to earlier comments): each diff, `git diff
    --check`, consistency with the project instructions and design documents,
@@ -175,8 +176,10 @@ At the start of an integration session, read `<records>/handoff/integrator.md`.
    `<records>/bin/ptt record -m "pr NNNNNN: decision <merge|changes
    requested|reject|withdraw>" <file>`. Then:
    - **Merge**: check the ancestry again (step 3; `<main>` may have moved);
-     if it fails, record that the requester must update the branch, and
-     stop. Otherwise, in `<repo>` on `<main>` with a clean worktree: `git
+     if it fails, record that the requester must bring the branch up to
+     date, its overlap to be verified again, and stop. Otherwise, in
+     `<repo>` on `<main>` with a clean worktree, integrate with `--no-ff`
+     by default: `git
      merge --no-ff <head> -m "Merge <branch> (pr NNNNNN)"` (exactly this
      message: it is how the merge is found), then `<records>/bin/ptt pr-move
      NNNNNN merged -m "pr NNNNNN: merged as <merge SHA>"`.

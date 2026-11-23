@@ -18,7 +18,7 @@ this holder's task works in (`worktrees/<topic>`; if several, list them and
 ask). Run every git command from the workspace root with `git -C
 <worktree>`; never ask the user to change directory. You write only your
 own new message files: never edit a message or move a request. A review is
-answered by `/ptt-pr-reply` under the rules file's review timing. A merged, rejected
+answered by `/ptt-pr-reply` under the review timing in `<records>/pr/README.md`. A merged, rejected
 or withdrawn request takes no reply; a follow-up is a new request.
 
 | Argument | Action |

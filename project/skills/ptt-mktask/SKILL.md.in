@@ -17,7 +17,8 @@ subtasks of its scope. `<name>` is your holder name.
    (`wall-distance`), the kind (`track` research, `worker` implementation,
    `design` a sub-scope with its own tasks), and the tasks it depends on, if
    any; also a tool restriction if needed (`claude`, `codex`, or `any`,
-   the default when absent).
+   the default when absent), which restricts taking to a matching known
+   tool.
 2. `<records>/bin/ptt mktask <slug> --as <name> --kind <kind> [--depends N,N] [--tool claude|codex|any]`
    prints the charter's path.
 3. Fill in the charter from the discussion (or a brief the user names, cited
