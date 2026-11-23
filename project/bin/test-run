@@ -53,6 +53,7 @@ import stat
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import NamedTuple, Optional
@@ -67,8 +68,8 @@ def git(repo, *args):
                           capture_output=True, text=True).stdout.strip()
 
 
-def git_quiet(repo, *args):
-    r = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True)
+def git_quiet(repo, *args, errors="strict"):
+    r = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, errors=errors)
     return r.returncode, r.stdout
 
 
@@ -165,15 +166,21 @@ def largest_text(files):
 
 def run_header(run):
     path = run / "run.md"
-    if not path.is_file():
-        return None
     fields = {}
     builds = None
     builds_errors = []
     section = None
-    lines = path.read_text(errors="replace").splitlines()
-    if lines and lines[0] == "---":
-        for line in lines[1:]:
+    if not path.is_file():
+        return None
+    try:
+        stream = path.open(errors="replace")
+    except (FileNotFoundError, NotADirectoryError, IsADirectoryError):
+        return None
+    with stream:
+        if stream.readline().rstrip("\r\n") != "---":
+            return fields
+        for line in stream:
+            line = line.rstrip("\r\n")
             if line == "---":
                 break
             if line[:1].isspace():
@@ -214,8 +221,10 @@ def declared_build_dirs(run, header):
     Duplicate and nested paths are pruned without changing written order."""
     invalid = list(header.get("builds_errors", []))
     candidates = {}
+    if not header.get("builds"):
+        return candidates, invalid
     root = run.resolve()
-    for text in header.get("builds", []):
+    for text in header["builds"]:
         if "\0" in text:
             invalid.append((text, "path contains a null byte"))
             continue
@@ -261,49 +270,67 @@ def declared_build_dirs(run, header):
 class Heads:
     """Requests, tasks, and main branches, to find a run's head."""
 
-    def __init__(self):
-        self.requests, self.mains, self.notes = [], {}, []
+    def __init__(self, ptt=None):
+        self.ptt = ptt
+        self.requests, self.mains, self.notes = None, {}, []
         self.tasks = None
         self.primary_dirs = {}
         self.checkout_repos = {}
-        pr = sibling("pr")
+        self.pr = sibling("pr")
         root = REC / "pr"
-        if pr is None or not (root / "repos").is_file():
+        if self.pr is None or not (root / "repos").is_file():
+            self.requests = []
             self.notes.append(f"no request table ({root / 'repos'}): requests not consulted")
         else:
             try:
-                pr.load_repos(root)
+                self.pr.load_repos(root)
             except SystemExit as e:
+                self.requests = []
                 self.notes.append(f"request table unreadable: {e}")
             else:
-                for name in pr.REPOS:
-                    self.mains[name] = (pr.MAIN[name], (WS / pr.CHECKOUT[name]).resolve())
-                for state, d in pr.requests(root, pr.STATES):
-                    fields = [pr.front_matter(p) for p in pr.messages(d)]
-                    if fields:
-                        first = fields[0]
-                        heads = {msg.get("head", "") for msg in fields}
-                        self.requests.append(dict(number=d.name[:6], state=state,
-                                                  repo=first.get("repo", "?"),
-                                                  branch=first.get("branch", "?"),
-                                                  heads=heads - {"", "?"}))
+                for name in self.pr.REPOS:
+                    self.mains[name] = (self.pr.MAIN[name], (WS / self.pr.CHECKOUT[name]).resolve())
+
+        self.main_branches = {main for main, _ in self.mains.values()}
+
+    def load_requests(self):
+        if self.requests is not None:
+            return
+        fields_for = self.ptt["message_fields"] if self.ptt else self.pr.front_matter
+        self.requests = []
+        for state, directory in self.pr.requests(REC / "pr", self.pr.STATES):
+            fields = [fields_for(p) for p in self.pr.messages(directory)]
+            if fields:
+                first = fields[0]
+                self.requests.append(dict(number=directory.name[:6], state=state,
+                                          repo=first.get("repo", "?"), branch=first.get("branch", "?"),
+                                          heads={msg.get("head", "") for msg in fields} - {"", "?"}))
 
     def load_tasks(self):
         self.tasks = []
-        ptt = sibling("ptt")
-        if ptt is None:
+        if self.ptt is None:
+            tool = sibling("ptt")
+            self.ptt = vars(tool) if tool else None
+        if self.ptt is None:
             self.notes.append("no ptt beside this tool: tasks not consulted")
             return
         try:
-            for i in ptt.infos():
-                text = "".join(p.read_text(errors="replace") for p in
-                               [i["dir"] / "charter.md"]
-                               + [e["path"] for e in ptt.events(i["dir"]) if e["kind"] == "amend"]
-                               if p.is_file())
-                self.tasks.append(dict(id=ptt.tid(i["number"]), slug=i["slug"],
-                                       state=i["state"], text=text))
+            for i in self.ptt["infos"]():
+                self.tasks.append(dict(id=self.ptt["tid"](i["number"]), slug=i["slug"],
+                                       state=i["state"], directory=i["dir"]))
         except (Exception, SystemExit) as e:
             self.notes.append(f"tasks unreadable: {e}")
+
+    def task_text(self, task):
+        if "text" not in task:
+            directory = task["directory"]
+            paths = [directory / "charter.md"] + [
+                e["path"] for e in self.ptt["events"](directory) if e["kind"] == "amend"]
+            try:
+                task["text"] = "".join(self.ptt["record_text"](p) for p in paths if p.is_file())
+            except UnicodeDecodeError:
+                task["text"] = "".join(p.read_text(errors="replace") for p in paths if p.is_file())
+        return task["text"]
 
     def repo_of(self, checkout):
         """The repository name whose checkout or worktree `checkout` is, or None."""
@@ -336,18 +363,24 @@ class Heads:
             if len(same) == 1 or len(live) == 1:
                 return same[0] if len(same) == 1 else live[0]
         mention = re.compile(re.escape(str(rel)) + r"(?![\w.-])")
-        named = [t for t in self.tasks if mention.search(t["text"])]
+        named = [t for t in self.tasks if mention.search(self.task_text(t))]
         return named[0] if len(named) == 1 else None
 
     def find(self, h):
         """(head label, state, request number or None) for a run header; state
         is open, concluded, or none."""
+        self.load_requests()
         checkout = Path(h.get("checkout", "")).expanduser() if h.get("checkout") else None
         branch, commit = h.get("branch", ""), h.get("commit", "")
+        # A detached or common main-branch checkout can only match by commit.
+        # If no request pins this commit, it cannot have a task/worktree head.
+        main_or_detached = branch == "(detached)" or self.main_branches == {branch}
+        if main_or_detached and not any(commit in r["heads"] for r in self.requests):
+            return "none", "none", None
         if checkout and checkout not in self.checkout_repos:
             self.checkout_repos[checkout] = self.repo_of(checkout)
         repo = self.checkout_repos.get(checkout)
-        mains = {self.mains[repo][0]} if repo else {m for m, _ in self.mains.values()}
+        mains = {self.mains[repo][0]} if repo else self.main_branches
         hits = [r for r in self.requests
                 if (repo is None or r["repo"] == repo)
                 and ((commit and commit in r["heads"])
@@ -374,9 +407,8 @@ class Heads:
         return "none", "none", None
 
 
-def citations(ids, mains):
-    """Map run id -> places citing it: records files at HEAD, records commit
-    messages, and commit messages of the main branches."""
+def file_citations(ids):
+    """Map run IDs to records files at HEAD that cite them."""
     cited = {i: [] for i in ids}
     if not ids:
         return cited
@@ -390,16 +422,32 @@ def citations(ids, mains):
             path = rest[len("HEAD:"):]
             if found in cited and path not in cited[found]:
                 cited[found].append(path)
-    logs = [("records", REC, "HEAD")] + [(name, path, main) for name, (main, path) in mains.items()]
-    for name, repo, ref in logs:
+    return cited
+
+
+def citation_logs(mains):
+    yield "records", REC, "HEAD"
+    for name, (ref, repo) in mains.items():
+        yield name, repo, ref
+
+
+def add_log_citations(cited, mains):
+    if not cited:
+        return
+    for name, repo, ref in citation_logs(mains):
         rc, out = git_quiet(repo, "log", "--format=%h%x00%B%x01", ref)
         if rc:
             continue
         for entry in out.split("\x01"):
             sha, _, body = entry.strip("\n").partition("\x00")
-            for i in ids:
+            for i in cited:
                 if i in body:
                     cited[i].append(f"{name} {sha}")
+
+
+def citations(ids, mains):
+    cited = file_citations(ids)
+    add_log_citations(cited, mains)
     return cited
 
 
@@ -527,14 +575,15 @@ def classify(run, header, state, cites, named, mine, seen):
         if not named:
             return "nothing (no head, not cited)", [], [], None
     if not cites:
-        size, targets = measure_tree(run, seen) if mine else (None, [])
+        size, targets = measure_tree(run, seen) if mine else (None, [Target(WHOLE, run)])
         return "all", targets, [], size
 
     declared, invalid = declared_build_dirs(run, header)
     if mine:
         size, targets = measure_tree(run, seen, declared)
     else:
-        size, targets = None, []
+        size = None
+        targets = [Target(DECLARED, run / rel, text) for rel, text in declared.items()]
     inferred = [target for target in targets if target.group == INFERRED]
     counts = [f"{len(paths)} {kind}" for kind, paths in
               (("declared", declared), ("inferred", inferred)) if paths]
@@ -589,7 +638,8 @@ def plan(a):
     for run in inventory(headers, heads, caller, named, a.request):
         r, by, label, state, cites, goes, targets, invalid, size = run
         freed = 0
-        for target in targets:
+        mine = r in named or by == caller
+        for target in targets if mine else ():
             if target.group == INFERRED:
                 inferred_rows.append((r.name, by, str(target.path.relative_to(r)), target.description,
                                       largest_text(target.largest), target.size))
@@ -678,16 +728,64 @@ def print_commands(commands):
             print(f"  {command}")
 
 
-def owned_inventory(owner):
-    """Inspect the reporting holder's eligible runs."""
+def owned_headers(owner=None):
+    """Read run.md headers directly from immediate, non-symlink run directories."""
     headers = {}
-    for path in scan([WS / "test-runs"], []):
-        header = run_header(path)
-        by = (header or {}).get("by")
-        if by == owner:
-            headers[path] = header
+    root = WS / "test-runs"
+    if root.is_dir():
+        with os.scandir(root) as entries:
+            paths = sorted(Path(entry.path) for entry in entries if entry.is_dir(follow_symlinks=False))
+        for path in paths:
+            header = run_header(path)
+            by = (header or {}).get("by")
+            if by and by not in ("unknown", "-") and (owner is None or owner == by):
+                headers[path] = header
+    return headers
+
+
+def owned_inventory(owner):
+    headers = owned_headers(owner)
     if headers:
         yield from inventory(headers, Heads(), owner)
+
+
+RUN_ID = re.compile(r"[0-9]{8}T[0-9]{6}Z-[0-9a-f]{7}")
+
+
+def cleanup_by_holder(ptt=None):
+    """Batch the citations of generated run IDs, sharing records reads with status.
+    Named and older IDs use the same exact search as the detailed inventory."""
+    matches = re.compile(f"(?=({RUN_ID.pattern}))")
+    heads = Heads(ptt)
+    refs = list(citation_logs(heads.mains))
+    with ThreadPoolExecutor(max_workers=min(8, len(refs) + 2)) as readers:
+        # A literal prefilter returns complete matching lines, including two
+        # IDs that share digits between a hash suffix and the next timestamp.
+        files = readers.submit(git_quiet, REC, "grep", "--threads=4", "-I", "-h",
+                               "-F", "-e", "Z-", "HEAD", "--", errors="replace")
+        logs = [readers.submit(git_quiet, repo, "log", "--no-notes", "--no-decorate",
+                               "--format=%B", ref, errors="replace") for _, repo, ref in refs]
+        headers = readers.submit(owned_headers)
+        heads.load_requests()
+        runs = headers.result()
+        cited = set()
+        for query in [files, *logs]:
+            rc, text = query.result()
+            if rc == 0:
+                cited.update(matches.findall(text))
+    other = {p.name for p in runs if not RUN_ID.fullmatch(p.name)}
+    if other:
+        cited.update(i for i, places in citations(other, heads.mains).items() if places)
+    counts = {}
+    for path, header in runs.items():
+        # Test the cheap metadata rule before resolving the head; most cited
+        # records have no remaining declared build directory.
+        _, targets, _, _ = classify(path, header, "concluded", path.name in cited,
+                                    named=False, mine=False, seen=None)
+        if targets and heads.find(header)[1] == "concluded":
+            owner = header["by"]
+            counts[owner] = counts.get(owner, 0) + 1
+    return counts
 
 
 def report_done_cleanup(owner):

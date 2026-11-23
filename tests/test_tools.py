@@ -506,6 +506,56 @@ class RunGc(unittest.TestCase):
         self.assertCountEqual([Path(c.args[0]) for c in scan.call_args_list
                                if self.runs in Path(c.args[0]).parents], expected)
 
+    def test_status_tracks_cleanup_by_creator_until_the_candidates_are_gone(self):
+        owner = "worker-T0001"
+        self.task("done", "finished", ["release", "take", "done", "close"])
+        head = self.branch_commit("finished")
+        self.request("merged", "000001", "finished", head)
+        whole = self.make_run("20260101T000000Z-aaaaaaa", owner, "finished", head)
+        cited = self.make_run("20260101T000001Z-bbbbbbb", owner, "finished", head,
+                              builds="objects", files=["objects/a", "keep"])
+        other = self.make_run("20260101T000002Z-ccccccc", "designer-g1", "finished", head)
+        self.make_run("20260101T000003Z-ddddddd", "unknown", "finished", head)
+        inferred = self.make_run("20260101T000004Z-eeeeeee", owner, "finished", head,
+                                 files=["build/log"])
+        log_only = self.make_run("20260101T000005Z-ffffff0", owner, "finished", head)
+        git(self.code, "commit", "-q", "--allow-empty", "-m", f"Evidence: {log_only.name}")
+        records_only = self.make_run("20260101T000006Z-ffffff1", owner, "finished", head)
+        legacy = self.make_run("named-run", owner, "finished", head)
+        prefix = self.make_run("20260101T000007Z-2026010", owner, "finished", head)
+        overlap = self.make_run("20260101T000008Z-abcdef0", owner, "finished", head)
+        (self.records / "evidence.md").write_text(f"{cited.name} and {inferred.name} and {legacy.name}")
+        (self.records / "legacy.txt").write_bytes(
+            b"\xff " + (prefix.name + overlap.name[7:]).encode("ascii"))
+        self.records_commit(f"Evidence: {records_only.name}")
+
+        def status(*args):
+            return run("python3", str(self.records / "bin/ptt"), "status", *args).stdout
+
+        def cleanup_rows():
+            return [row for row in json.loads(status("--json"))["rows"]
+                    if "count" in (row["detail"] or {})]
+
+        rows = cleanup_rows()
+        self.assertEqual({r["detail"]["holder"] for r in rows}, {owner, "designer-g1"})
+        row = next(r for r in rows if r["detail"]["holder"] == owner)
+        self.assertEqual(row["actor"], "user")
+        self.assertIn("2 run records to clean up", row["item"])
+        self.assertEqual(row["step"], "waits on the user's decision")
+        self.assertEqual(row["detail"], {"holder": owner, "count": 2})
+        self.assertIn(row["item"], status())
+        tool = runpy.run_path(str(self.records / "bin/test-run"))
+        with patch("os.scandir", wraps=os.scandir) as scan:
+            self.assertEqual(tool["cleanup_by_holder"](), {owner: 2, "designer-g1": 1})
+        self.assertFalse(any(self.runs in Path(c.args[0]).parents for c in scan.call_args_list))
+        shutil.rmtree(whole)
+        shutil.rmtree(cited / "objects")
+        remaining, = cleanup_rows()
+        self.assertEqual(remaining["detail"]["holder"], "designer-g1")
+        self.assertTrue((cited / "keep").exists())
+        shutil.rmtree(other)
+        self.assertEqual(cleanup_rows(), [])
+
     def test_task_heads(self):
         head = self.branch_commit("t1")
         wt = self.root / "worktrees" / "t1"

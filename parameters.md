@@ -95,8 +95,19 @@ neither the records nor the session ID identify a tool.
 | `holders[].resume[]` | Arguments to start a fresh session that continues the named holder from the workspace root. Each entry has the same fields as a launch entry. Pass its `args` unchanged to the executable for its `tool`. A task offers its permitted tools, including any restriction from an amendment. The designer and integrator offer all known tools. Claude Code takes `-n`, the session name without its hash, and `/ptt-resume NAME`. Codex takes one argument, `$ptt-resume NAME`. Antigravity (`agy`) takes `-i` and `/ptt-resume NAME`. |
 | `requests[]` | Open requests with integer `number`, `title`, recorded `task` and `repo`, protocol `step`, latest message `kind` and `author`, original `requester` and latest recording holder `writer` (nullable). |
 
-`rows[].detail` is null except for a request waiting on the user's review
-decision. Its object contains only structured facts:
+`rows[].detail` is null unless a row describes a cleanup or review decision.
+A cleanup row names the run creator (including an ended holder), gives the
+count of run records with candidates, and waits on `user`. Its detail object
+contains `holder` and an integer `count`, also shown in the terminal.
+Status reads run headers, resolves their heads and citations, and counts
+uncited runs of concluded heads or cited ones with a valid declared build
+directory still present. It checks declared paths directly. It never walks
+a run tree, infers directories, or measures sizes. The row disappears when
+the last such candidate is gone. On demand, `ptt done` and `test-run gc`
+also discover inferred directories and measure eligible candidates. All three
+use the installed sibling `test-run` for inventory decisions.
+
+A request waiting on the user's review decision has the following detail:
 
 | Field | Meaning |
 | --- | --- |
