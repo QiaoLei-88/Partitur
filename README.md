@@ -6,7 +6,7 @@ A partitur is the full score of a piece: every part, written out, from which
 each player reads. Players change; the score stays.
 
 Partitur is a way to run a software project with one person and several AI
-agent sessions (Claude Code, Codex, or both). Without it, each session
+agent sessions (Claude Code, Codex, Antigravity, or a mix). Without it, each session
 forgets what it was told when its conversation ends, two sessions change
 the same file, and nobody can say later what was agreed and by whom. With
 it, each session has one role, everything it needs is kept in files and
@@ -51,8 +51,10 @@ flowchart LR
 
 ## Start
 
-You need Git 2.28 or later, Python 3.8 or later, and Claude Code, Codex,
-or both, on Linux or macOS (on Windows, WSL).
+You need Git 2.28 or later, Python 3.8 or later, and one or more of Claude
+Code, Codex, and Antigravity, on Linux or macOS (on Windows, WSL). In
+Antigravity, start `agy` once in the workspace root and trust the folder
+before using the start lines `ptt` prints.
 
 1. **Install.** Start a session in your project's *workspace root*, the
    directory that holds its code checkouts, and say: "Install Partitur for
@@ -101,7 +103,9 @@ v0.N". A version is a tag `v0.N` or a commit.
 | clean up merged branches | the integrator | `/ptt-pr-cleanup` |
 | free disk space: your run records, your scratchpad | any holder | `/ptt-disk` |
 
-In Codex, commands start with `$` instead of `/`. For anything not in this
+In Codex, commands start with `$` instead of `/`; Antigravity uses `/`.
+Antigravity sessions get no automatic nudges: pass on the `carry:` lines
+other sessions print. For anything not in this
 table, ask a session: it reads Partitur's documents and explains, for
 example "how does leaving a task work?" or "what does the integrator do?".
 

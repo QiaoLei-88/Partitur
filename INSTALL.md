@@ -5,13 +5,14 @@ Partitur for a project. People need not read it: they ask a session, and
 the session reads this. A session working in a project already installed
 reads [SKILL.md](SKILL.md) instead.
 
-Command examples use Claude Code's `/ptt-*` notation; in Codex invoke the
-same skills as `$ptt-*`.
+Command examples use Claude Code's `/ptt-*` notation, which Antigravity
+shares; in Codex invoke the same skills as `$ptt-*`.
 
 ## Before you start
 
 - Requirements: Git 2.28 or later, Python 3.8 or later, symbolic links
-  (Linux or macOS; on Windows, WSL); Claude Code, Codex, or both.
+  (Linux or macOS; on Windows, WSL); one or more of Claude Code, Codex, and
+  Antigravity (`agy`: the CLI, app, or IDE).
 - Work from the project's *workspace root*: the directory that holds its
   code checkouts. Sessions always start there: Codex reads `AGENTS.md` and
   skills only from the Git root of its starting directory downwards, and
@@ -113,8 +114,12 @@ and request directories, the tools `ptt`, `pr`, and `test-run`, the
 `ptt-*` skills, the root design task `T0000` (the designer's charter and
 handover), and the integrator's file; in the workspace root, the links
 each tool reads (`CLAUDE.md` and `.claude/skills/` for Claude Code,
-`AGENTS.md` and `.agents/skills/` for Codex) and a prompt hook that shows
-each session what is new for it. Command templates in `project/skills/`
+`AGENTS.md` and `.agents/skills/` for Codex and Antigravity, which share
+them) and a prompt hook that shows each session what is new for it.
+Removing one of Codex and Antigravity keeps the shared entries while the
+other remains. Antigravity reads only the first 24,000 bytes of a rules
+file: install warns when `PROJECT-RULES.md` is longer, and the project's
+own rules after the block should then be shortened. Command templates in `project/skills/`
 are named `SKILL.md.in`; install fills in the records directory and
 writes each project's `SKILL.md`. The templates themselves are not
 discoverable command skills.
@@ -197,6 +202,20 @@ workspace's absolute path so it also works when the session changes
 directory; if the workspace moves, update that path and review and trust
 the hook again.
 
+Antigravity: install adds the named hook `partitur-inbox` to
+`.agents/hooks.json`, a `PreInvocation` hook; other named hooks there are
+kept. Antigravity runs it in `.agents/`, so its command
+`../<records>/bin/ptt inbox --quiet --hook` is relative to that directory
+and survives moving the workspace. It reads the conversation ID from the
+event, checks only the first model call of each turn, and answers `{}` or
+the news as a system message. The user starts `agy` once in the workspace
+root and trusts the folder before using start lines (`agy -i "/ptt-take
+designer"`): in an untrusted folder the first turn after the trust prompt
+runs without the workspace's skills and hooks, and a `/ptt-...` command may
+run another skill with the same prefix. A trusted parent folder does not
+cover a nested Git repository. Antigravity sessions get no automatic
+nudges; other sessions print `carry:` lines that the user passes on.
+
 Sessions bind to holders by session ID: Claude Code's
 `CLAUDE_CODE_SESSION_ID`; in Codex `CODEX_THREAD_ID`, with
 `CODEX_SESSION_ID` as a fallback; Antigravity's
@@ -247,7 +266,8 @@ Remove an old clone only with the user's approval.
 ```
 
 links the release clone as the skill `partitur` for every session of
-this user (`~/.claude/skills/partitur`, `~/.agents/skills/partitur`), so
+this user (`~/.claude/skills/partitur`, `~/.agents/skills/partitur`,
+`~/.gemini/config/skills/partitur` for Antigravity), so
 that a session in any directory can install Partitur by being asked. It
 is one link per tool and keeps no stamp. Run from a newer clone, it
 keeps an existing link to an older one and says so; to move it, run
@@ -255,7 +275,9 @@ keeps an existing link to an older one and says so; to move it, run
 `partitur` link to a Partitur clone, or only those `--tool` names), then
 `<release> --scope user` at the new version. After adding the user link,
 a project's `--update` removes the project's own `partitur` link, so
-that Codex does not list the skill twice.
+that Codex does not list the skill twice; `.agents/skills/partitur` goes
+only once both Codex and Antigravity, where installed, have their user
+links.
 
 ## Uninstalling
 

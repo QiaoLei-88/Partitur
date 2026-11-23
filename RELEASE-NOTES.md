@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- `install --tool agy` installs for Antigravity: it links `AGENTS.md` and
+  `.agents/skills/` (shared with Codex, kept while either remains) and adds
+  a `PreInvocation` inbox hook to `.agents/hooks.json`. `--tool all` now
+  includes Antigravity. Start `agy` once in the workspace root and trust it
+  before using start lines.
 - Take and resume record the session's tool, so nudges and `ptt status`
   no longer guess it from the session ID; older records still do.
 - `ptt` knows Antigravity (`agy`): `tool: agy` restricts a task to it,

@@ -186,7 +186,7 @@ In Codex the commands start with `$` instead of `/`; Antigravity uses `/`.
   later cancelled, with its recorded ended-name `/rename` line. A root
   designer or integrator leaving gets that line in its command output.
   Looking from another session does not consume an ended notice or show
-  its rename line. In Claude Code and Codex
+  its rename line. In Claude Code, Codex, and Antigravity
   (once trusted), install's prompt hook runs it before each user message,
   so a bound holder sees it with the user's next message; without the hook
   the holder runs `/ptt-inbox`, and the user carries the notice as before
