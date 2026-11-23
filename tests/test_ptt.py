@@ -503,7 +503,7 @@ else:
 
         changes = f"session: {integrator}\nrecommendation: changes-requested"
         fields = f"author: requester\nsession: {author}"
-        response = fields + "\nreview: 0002"
+        response = fields + "\nreview: 0002\nstance: agree"
         decision = f"author: user\nrecorded_by: {integrator}\ndecision: changes-requested"
         message("0001-request.md", fields + "\nreview_flow: response\nrepo: code", writer="D")
         message("0002-review.md", changes, "C1: Check the bound.")
@@ -533,6 +533,64 @@ else:
         self.assertIn("waiting for decision", step())
         self.status_row("PR 1", "waiting for decision", "user", None)
         message("0010-response.md", fields + "\nreview: 0009", "Agree.", writer="D", error="unanswered")
+
+    def test_conditional_decision_only_returns_disputes_to_the_user(self):
+        author = self.ptt("take", "designer", session="D").stdout.strip()
+        integrator = self.ptt("take", "integrator", session="I").stdout.strip()
+        (self.rec / "pr").mkdir()
+        (self.rec / "pr/repos").write_text("code code master\n")
+        head = "b" * 40
+        request_fields = f"author: requester\nsession: {author}"
+        decision = f"author: user\nrecorded_by: {integrator}\ndecision: changes-requested"
+        condition = decision + "\ncondition: author-agrees\nreview: 0002\nresponse: none"
+        response = request_fields + "\nreview: 0002"
+        for number, stance in enumerate(("agree", "C2"), 1):
+            directory = self.rec / f"pr/open/{number:06d}-probe"
+            directory.mkdir(parents=True)
+            item = f"PR {number}"
+
+            def record(name, fields, session, body="", error=None):
+                path = directory / name
+                path.write_text(f"---\nkind: {name[5:-3]}\nhead: {head}\n{fields}\n---\n{body}\n")
+                args = ("record", "-m", name, str(path))
+                if error:
+                    self.assertIn(error, self.refused(*args, session=session))
+                    path.unlink()
+                else:
+                    self.ptt(*args, session=session)
+
+            record("0001-request.md", request_fields + "\nreview_flow: response\nrepo: code", "D")
+            record("0002-review.md", f"session: {integrator}\nrecommendation: changes-requested",
+                   "I", "## Comments\nC1 (required): Add a note.\nC2 (required): Update the branch.")
+            record("0003-decision.md", condition, "D", error="integrator")
+            record("0003-decision.md", condition.replace("0002", "0001"), "I", error="cite")
+            record("0003-decision.md", condition, "I")
+            self.status_row(item, "waiting for the author's response", author, False)
+            record("0004-reply.md", request_fields, "D", error="needs the author's response")
+            for invalid in ("", "C3", "C2 C2"):
+                record("0004-response.md", response + f"\nstance: {invalid}", "D",
+                       "My stance.", error="stance must")
+            record("0004-response.md", response + f"\nstance: {stance}", "D", "My stance.")
+            record("0005-response.md", response + "\nstance: agree", "D", "Again.", error="unanswered")
+            step = ("changes decided (the author)" if stance == "agree"
+                    else "waiting for decision on C2")
+            listing = run(str(self.rec / "bin/pr"), "list").stdout
+            self.assertIn(step, next(line for line in listing.splitlines()
+                                     if line.startswith(f"{number:06d} ")))
+            self.assertIn("new response 0004, " + step, self.ptt("inbox", session="I").stdout)
+            rows = json.loads(self.ptt("status", "--json").stdout)["rows"]
+            user_rows = [row for row in rows if row["actor"] == "user"]
+            if stance == "agree":
+                self.status_row(item, step, author, True)
+                self.assertEqual(user_rows, [])
+            else:
+                self.status_row(item, step, "user", None)
+                self.assertEqual([row["item"] for row in user_rows], [item])
+                record("0005-reply.md", request_fields, "D", error="still need a decision")
+                record("0005-decision.md", decision + "\nresponse: 0004", "I")
+                self.status_row(item, "changes decided (the author)", author, False)
+            record("0006-reply.md", request_fields, "D")
+            self.status_row(item, "waiting for review", integrator, False)
 
     def test_integrator_cannot_leave_with_decision_not_carried_out(self):
         self.ptt("take", "integrator")

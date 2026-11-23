@@ -25,7 +25,8 @@ For a nudge, start at step 3 before running step 1.
    the review timing in `<records>/pr/README.md`. For a changes-requested review of a marked
    request, follow the response step in `/ptt-pr-reply`. For a response on
    a request you reviewed, ask the decision question in `/ptt-pr-review`,
-   step 6. For a changes-requested decision, carry out the approved reply
+   step 6, only if the request still waits on the user. For a conditional
+   decision, respond first. Once changes are decided, carry out the approved reply
    under `/ptt-pr-reply`. For a legacy request, use the earlier timing.
    Record a decided request's outcome in your status; report a subordinate's merge
    notice (if its commit is unknown, inspect the request and local main
@@ -48,7 +49,7 @@ For a nudge, start at step 3 before running step 1.
    report against the task's acceptance and wait for the user. As the
    integrator, review a request waiting for review by `/ptt-pr-review`
    steps 1-6 (its review message and run records only); on a response,
-   ask the decision question without another review. As a requester,
+   ask only if a decision is still pending, without another review. As a requester,
    the review nudge authorizes one recorded response on a marked request.
    On a legacy request the stance stays in conversation. Carry out edits
    and a reply only under the user's recorded decision or other AtE. A former

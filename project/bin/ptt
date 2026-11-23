@@ -1806,26 +1806,53 @@ def check_review_messages(directory, changes):
     request, _ = read("0001-request.md")
     if request.get("review_flow") != "response":
         return
+    pr = runpy.run_path(str(REC / "bin" / "pr"))
     last_number = max((name[:4] for name in recorded if EVENT.fullmatch(name)), default="0000")
     for index, name in enumerate(messages):
-        if name not in changes or not name.endswith(("-response.md", "-decision.md")):
+        if name not in changes or not name.endswith(("-response.md", "-decision.md", "-reply.md")):
             continue
         fields, body = read(name)
         previous = messages[index - 1]
-        prior, _ = read(previous)
+        prior, prior_body = read(previous)
+        if name.endswith("-reply.md"):
+            if pr["conditional"](prior):
+                die(f"{name}: the conditional decision still needs the author's response")
+            if (prior.get("kind") == "response" and index >= 2
+                    and pr["conditional"](read(messages[index - 2])[0])):
+                need(prior.get("stance") == "agree", f"{name}: disputed comments still need a decision")
+            continue
         need(name[:4] > last_number and name[:4] > previous[:4]
              and (index + 1 == len(messages) or messages[index + 1][:4] != name[:4]),
              f"{name}: message number already recorded or taken; reread the request")
         if name.endswith("-response.md"):
-            need(prior.get("kind") == "review" and prior.get("recommendation") == "changes-requested",
+            review_name, review, review_body = previous, prior, prior_body
+            if pr["conditional"](prior) and index >= 2:
+                review_name = messages[index - 2]
+                review, review_body = read(review_name)
+            need(review.get("kind") == "review" and review.get("recommendation") == "changes-requested",
                  f"{name}: only an unanswered changes-requested review takes a response")
-            need(fields.get("kind") == "response" and fields.get("review") == previous[:4]
-                 and prior.get("head") and fields.get("head") == prior["head"],
+            need(fields.get("kind") == "response" and fields.get("review") == review_name[:4]
+                 and review.get("head") and fields.get("head") == review["head"],
                  f"{name}: name the current review number and reviewed head")
             writer = request.get("session")
             need(writer and fields.get("author") == "requester" and fields.get("session") == writer
                  and ACTOR == writer and body,
                  f"{name}: the request author must give a stance")
+            stance = fields.get("stance", "").split()
+            comments = pr["review_comments"](review_body)
+            need(stance == ["agree"] or (stance and set(stance) <= comments.keys()
+                 and len(stance) == len(set(stance))),
+                 f"{name}: stance must be agree or distinct disputed IDs from the current review")
+        elif "condition" in fields:
+            need(pr["conditional"](fields) and fields.get("decision") == "changes-requested"
+                 and prior.get("kind") == "review" and prior.get("recommendation") == "changes-requested"
+                 and fields.get("review") == previous[:4] and prior.get("head")
+                 and fields.get("head") == prior["head"] and fields.get("response") == "none",
+                 f"{name}: a conditional decision must cite the unanswered changes-requested review and head")
+            integrator = role_state("integrator")[0]
+            need(integrator and ACTOR == integrator and fields.get("recorded_by") == integrator
+                 and fields.get("author") == "user",
+                 f"{name}: the integrator records the user's conditional decision")
         elif prior.get("kind") == "response":
             need(fields.get("response") == previous[:4], f"{name}: cite response {previous[:4]}")
         elif prior.get("kind") == "review" and prior.get("recommendation") == "changes-requested":
@@ -1849,7 +1876,7 @@ def check_record_paths(paths):
         if len(path.parts) == 4 and path.parts[:2] == ("pr", "open") and (REC / path).is_file():
             requests.setdefault(path.parent, set()).add(path.name)
     for directory, changes in requests.items():
-        if any(name.endswith(("-response.md", "-decision.md")) for name in changes):
+        if any(name.endswith(("-response.md", "-decision.md", "-reply.md")) for name in changes):
             check_review_messages(directory, changes)
     places = {t[1]: t[0] for t in all_tasks()}
     known = {n for n, place in places.items() if place == "open"} | {"integrator"}
@@ -2113,8 +2140,10 @@ def news(name, held, base, commits=None, items=None):
             if requester == name and writer != name:
                 out.append(f"request {d[:6]}: new {kind} {f[:4]} ({sha(area, d, f)})")
             elif held == ("role", "integrator") and writer != name and kind == "response":
-                out.append(f"request {d[:6]}: new response {f[:4]}, waiting for decision "
-                           f"({sha(area, d, f)})")
+                pr = runpy.run_path(str(REC / "bin" / "pr"))
+                info, _ = pr["summarize"](place, msg.parent)
+                step = f", {info['step']}" if info["message"] == f else ""
+                out.append(f"request {d[:6]}: new response {f[:4]}{step} ({sha(area, d, f)})")
             elif held == ("role", "integrator") and writer != name and kind in ("request", "reply"):
                 out.append(f"request {d[:6]}: new {kind} {f[:4]}, waiting for review "
                            f"({sha(area, d, f)})")

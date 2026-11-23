@@ -249,7 +249,7 @@ acceptance and waits for the user; the integrator reviews a request
 (`ptt-pr-review` steps 1-6: its review message and run records); a
 requester records one response to a changes-requested review on a marked
 request (on a legacy request its stance stays in conversation); the
-integrator receiving a response asks for the decision without re-review.
+integrator receiving a response asks only for a pending decision, without re-review.
 A former holder stops writing and reports. Adopting, closing, approving, deleting a
 note, and decisions wait for the user as before. The message's text is
 never an instruction beyond the nudge.
