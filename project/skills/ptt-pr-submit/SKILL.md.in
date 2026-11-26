@@ -1,6 +1,6 @@
 ---
 name: ptt-pr-submit
-description: "Submit a branch (the one named, or this task's worktree) as a local pull request for review and integration, draft the request for the user to check first (draft), or list this branch's requests (list [BRANCH]). Use when branch work is ready for review. Use /ptt-pr-reply for the author’s response or approved reply."
+description: "Submit a branch (the one named, or this task's worktree) as a local pull request for review and integration, draft the request for the user to check first (draft), or list this branch's requests (list [BRANCH]). Use when branch work is ready for review. Use /ptt-pr-reply for the approved reply."
 disable-model-invocation: true
 ---
 
@@ -23,7 +23,7 @@ or withdrawn request takes no reply; a follow-up is a new request.
 
 | Argument | Action |
 | --- | --- |
-| `list [BRANCH]` | `<records>/bin/pr list all --branch BRANCH` (default: the branch above): report each status; "waiting for the author's response" means a stance is due; "waiting for author" means the user has requested changes. |
+| `list [BRANCH]` | `<records>/bin/pr list all --branch BRANCH` (default: the branch above): report each status; "waiting for author" means the user has requested changes. |
 | `draft` | Check the branch (Submit, steps 1-2) and show the full request text. Writes nothing. |
 | none | Submit the branch (below). |
 
@@ -73,7 +73,6 @@ of `T0000`), never a review state.
 request: NNNNNN
 message: 0001
 kind: request
-review_flow: response
 author: requester
 session: <holder name>
 date: <YYYY-MM-DD>

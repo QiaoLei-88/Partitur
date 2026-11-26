@@ -14,8 +14,7 @@ worktree, delivered through requests (B5a, B5b).
 - Makes atomic commits, each with its tests and documentation (C9).
 - Before submitting: clean worktree, whitespace check, branch up to date
   with the main branch (C10).
-- Records one response to a review requesting changes. Carries out the
-  decision with `/ptt-pr-reply`, briefing only departures from the response
+- Carries out a recorded changes decision and replies with `/ptt-pr-reply`
   (C7, proposed timing). On a rewrite tags the old head and gives the
   mapping and range-diff (C6, C8).
 - Keeps unit tests permanent; weakening one is a change of its own

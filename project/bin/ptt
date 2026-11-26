@@ -1948,16 +1948,41 @@ def check_review_messages(directory, changes):
     if "0001-request.md" not in messages:
         return
     request, _ = read("0001-request.md")
-    if request.get("review_flow") != "response":
-        return
-    pr = pr_tool()
+    marked = request.get("review_flow") == "response"
+    if "0001-request.md" in changes:
+        need(not marked, "new requests go directly to a decision; omit review_flow: response")
+    if marked:
+        pr = pr_tool()
     last_number = max((name[:4] for name in recorded if EVENT.fullmatch(name)), default="0000")
     for index, name in enumerate(messages):
-        if name not in changes or not name.endswith(("-response.md", "-decision.md", "-reply.md")):
+        if name not in changes:
             continue
         fields, body = read(name)
+        kind = name[5:-3]
+        if not marked:
+            need("response" not in (kind, fields.get("kind")),
+                 f"{name}: reviews go directly to the user's decision; no response is recorded")
+            if fields.get("kind") in ("decision", "reply"):
+                need(fields["kind"] == kind, f"{name}: the message kind must match the filename")
+        if kind not in ("response", "decision", "reply"):
+            continue
         previous = messages[index - 1]
         prior, prior_body = read(previous)
+        need(name[:4] > last_number and name[:4] > previous[:4]
+             and (index + 1 == len(messages) or messages[index + 1][:4] != name[:4]),
+             f"{name}: message number already recorded or taken; reread the request")
+        if not marked:
+            need(fields.get("kind") == kind, f"{name}: expected kind: {kind}")
+            if kind == "reply":
+                need(previous in recorded and previous not in changes and prior.get("kind") == "decision"
+                     and prior.get("decision") == "changes-requested",
+                     f"{name}: a reply follows a recorded changes decision")
+            else:
+                need("condition" not in fields and "response" not in fields,
+                     f"{name}: record a direct decision without condition or response")
+                need(ACTOR and ACTOR == role_state("integrator")[0] == fields.get("recorded_by")
+                     and fields.get("author") == "user", f"{name}: the integrator records the user's decision")
+            continue
         if name.endswith("-reply.md"):
             if pr["conditional"](prior):
                 die(f"{name}: the conditional decision still needs the author's response")
@@ -1965,9 +1990,6 @@ def check_review_messages(directory, changes):
                     and pr["conditional"](read(messages[index - 2])[0])):
                 need(prior.get("stance") == "agree", f"{name}: disputed comments still need a decision")
             continue
-        need(name[:4] > last_number and name[:4] > previous[:4]
-             and (index + 1 == len(messages) or messages[index + 1][:4] != name[:4]),
-             f"{name}: message number already recorded or taken; reread the request")
         if name.endswith("-response.md"):
             review_name, review, review_body = previous, prior, prior_body
             if pr["conditional"](prior) and index >= 2:
@@ -2021,8 +2043,7 @@ def check_record_paths(paths):
         if len(path.parts) == 4 and path.parts[:2] == ("pr", "open") and (REC / path).is_file():
             requests.setdefault(path.parent, set()).add(path.name)
     for directory, changes in requests.items():
-        if any(name.endswith(("-response.md", "-decision.md", "-reply.md")) for name in changes):
-            check_review_messages(directory, changes)
+        check_review_messages(directory, changes)
     places = {t[1]: t[0] for t in all_tasks()}
     known = {n for n, place in places.items() if place == "open"} | {"integrator"}
     notes = {}
@@ -2419,9 +2440,12 @@ def news(name, held, base, commits=None, items=None, diff=None):
                 continue
             fm = front_matter(msg)[0]
             writer = fm.get("session") or fm.get("recorded_by")
-            requester = front_matter(first)[0].get("session")
+            request = front_matter(first)[0]
+            requester = request.get("session")
             kind = fm.get("kind", f.split("-", 1)[1].removesuffix(".md"))
             if requester == name and writer != name:
+                if kind == "review" and request.get("review_flow") != "response":
+                    continue
                 out.append(f"request {d[:6]}: new {kind} {f[:4]} ({sha(area, d, f)})")
             elif held == ("role", "integrator") and writer != name and kind == "response":
                 info, _ = request_summary(place, msg.parent)
@@ -2824,16 +2848,24 @@ def wait_duration(since, now):
 
 def decision_line(detail):
     required = ", ".join(detail["required"]) or "none"
+    summary = f"review {detail['review']}, {detail['recommendation']}, required: {required}"
+    if "author" not in detail:
+        return summary
     stance = {"none": "no response yet", "unknown": "stance unknown",
               "agrees": "author agrees", "disputes": "author disputes"}[detail["author"]]
     if detail["disputed"]:
         stance += " " + ", ".join(detail["disputed"])
-    return f"review {detail['review']}, {detail['recommendation']}, required: {required}, {stance}"
+    return f"{summary}, {stance}"
 
 
 def cmd_status(a):
     state = project_status()
     if a.json:
+        # Format 1 readers expect both stance fields, including on direct decisions.
+        for row in state["rows"]:
+            detail = row["detail"]
+            if detail and "review" in detail and "author" not in detail:
+                detail.update(author="none", disputed=[])
         print(json.dumps(state, ensure_ascii=False))
         return
     print("Waiting on the user")

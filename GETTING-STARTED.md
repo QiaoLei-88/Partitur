@@ -138,16 +138,16 @@ comment:
 > `calc 1/0` now ends with a Python traceback. It should print an error
 > and exit with status 1. Tested: 9 tests passed; `1/0` tried by hand.
 
-The worker records a one-line response: "Agree with all changes as reviewed."
-The integrator asks:
+The integrator asks you directly in the same session:
 
 ```
 Decide PR 1, review 2?
-1. (recommended) Changes as in review 2 (the author agrees)
+1. (recommended) Changes as in review 2
 2. No decision, discuss further
 ```
 
-If the worker disagrees, you see both views on the disputed comment here.
+With several comments you can also name the ones to apply. Give a reason
+for each required comment you override.
 
 **Review recommends; you decide.** Nothing reaches the main branch on a
 session's judgment alone. You answer `1 AtE`, and the integrator records
@@ -185,16 +185,17 @@ flowchart LR
   R -- "/ptt-resume worker-T0001<br>reads" --> S2["Fresh session<br>same holder, worker-T0001"]
 ```
 
-After your decision requests changes, the worker carries them out and
-records the reply. Only departures from its response need a separate
-brief with `/ptt-pr-draft-reply`. Commits and verification stay in the
-reply. The integrator reviews again (`/ptt-pr-review 1`):
-the comment is resolved, the tests pass, and it recommends merging.
-You answer `1 AtE`, and the integrator merges.
+After your decision requests changes, the worker receives a nudge,
+implements the approved changes and records the reply. The integrator
+reviews again (`/ptt-pr-review 1`). The comment is resolved, the tests
+pass and the integrator recommends merging. You answer `1 AtE` in the
+integrator's session, and the integrator merges.
 
-Older requests without `review_flow: response` keep the earlier timing.
-The author gives a stance in conversation, then briefs the plan after
-a changes-requested decision and carries it out on approval.
+If a decided change is infeasible or harmful, the worker stops and
+explains why in its own session without writing a note or record. You
+can decide there or in the integrator's session. The integrator records
+the revised decision. Until the worker replies, `ptt status` and Pult
+show the step as the worker's.
 
 ## 5. Done, and checked by the one who asked
 

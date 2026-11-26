@@ -23,12 +23,11 @@ numbered message files, one file per message:
 000001-docs-terminology/
   0001-request.md   requester: summary, authorization, branch, head, checks
   0002-review.md    integrator: analysis, comments C1, C2, ..., recommendation
-  0003-response.md  requester: one stance on a changes-requested review
-  0004-decision.md  user: approved changes, recorded by the integrator
-  0005-reply.md     requester: resulting head, evidence and departures
-  0006-review.md    integrator: follow-up check and recommendation
-  0007-decision.md  user's decision, recorded before the merge
-  0008-cleanup.md   integrator: branches, worktrees, tags removed later
+  0003-decision.md  user: approved changes, recorded by the integrator
+  0004-reply.md     requester: resulting head, evidence and departures
+  0005-review.md    integrator: follow-up check and recommendation
+  0006-decision.md  user's decision, recorded before the merge
+  0007-cleanup.md   integrator: branches, worktrees, tags removed later
 ```
 
 A review never changes a code repository and only recommends. Merging,
@@ -46,27 +45,17 @@ Rules:
 - Each file starts with a front-matter header naming its kind, author role,
   session (the holder name from `/ptt-take`), date, and the head commit it
   refers to; a request also names the task it serves.
-- New requests include `review_flow: response`. Review timing: for a
-  request with `review_flow: response`, a review requesting changes goes to
-  its author for one recorded `response` before the user decides. The
-  recorded review authorizes that response alone, however the author
-  learns of it. All changes agreed as reviewed take one line. Otherwise
-  identify the comments, give reasons for disagreements and name any
-  different intended change. The integrator asks once: changes as in
-  review N (the author agrees), or only the disputed comments with both
-  views and options. No rebuttal review. A merge recommendation needs no
-  response. The user may decide early; the decision records that no
-  response was received (`response: none`; otherwise it cites the
-  response number). With `condition: author-agrees`, the decision cites
-  the review and the author still responds. Agreement activates the
-  approved changes and reply immediately; only disputed IDs return to
-  the user. A decision requesting changes authorizes the author to
-  carry out and record the approved reply. Brief only departures from the
-  response with `ptt-pr-draft-reply` (without a response, brief any
-  changes the decision leaves open). Reply and re-review report only
-  departures from the approved changes; keep the evidence in the records.
-  For a request without the marker, use the earlier timing: stance in
-  conversation, decision, draft-reply brief, approved reply.
+- After a review, the user decides in the integrator's session. On AtE the
+  integrator records the decision first. Request changes as reviewed or on
+  named comments only, merge, reject, or withdraw. Include the user's
+  reason for each required comment overridden. A changes decision nudges
+  the author and authorizes the specified edits, tests and recorded reply.
+  Reply and re-review report only departures or newly found issues.
+- If a decided change is infeasible or harmful, the author stops and
+  explains why in its own session, without writing a note or record. The
+  user can decide there or in the integrator's session. The integrator
+  records the revised decision before work continues. Until the author
+  replies, `ptt status` and Pult show the step as the author's.
 - Reviewer comments carry IDs (`C1`, `C2`, ...) continued across rounds,
   each marked required or optional; replies cite the decision and identify departures by ID.
 - A request changes state only when the integrator, after the user's
@@ -78,6 +67,16 @@ Rules:
   notice and nudge, unless that supervisor authored the request; requests
   without a task and requests closed without merge give no supervisor
   notice.
+
+**Requests already open at upgrade.** A request carrying the historical
+`review_flow: response` marker finishes under its earlier protocol. On a
+changes review the author records one numbered `response` with the review
+number, reviewed head and `stance` (`agree` or the disputed IDs). The
+integrator records the response number in the decision, or `response: none`
+if the user decides early. An existing `condition: author-agrees` decision
+takes that response first. Agreement activates the reply and only disputed
+IDs return to the user. Follow the turn printed by `pr list`. Completed
+conversations remain readable with `pr list all` and `pr show N`.
 
 The read-only helper `bin/pr` lists requests and prints conversations:
 

@@ -177,10 +177,10 @@ In Codex the commands start with `$` instead of `/`; Antigravity uses `/`.
   subordinate's `status.md`, done report, or leave request, an amendment, a
   note to it (and, until deleted, every note to it waits on it; `ptt record`
   refuses a note whose front matter names no role or open task, and an
-  older note without a `to:` goes to the designer, marked), a new review or
-  decision on its request, a task's merged request to its direct supervisor
+  older note without a `to:` goes to the designer, marked), a new decision on
+  its request, a task's merged request to its direct supervisor
   (unless that supervisor authored it) *(Proposed, C22)*,
-  and for the integrator a new request, response or reply;
+  and for the integrator a new request or reply;
   and, once, to the session last bound to a holder whose hold someone else
   ended (a close, an approved leave, a freeing), or whose former task was
   later cancelled, with its recorded ended-name `/rename` line. A root

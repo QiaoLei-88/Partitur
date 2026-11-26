@@ -190,7 +190,7 @@ The inbox rules stay the one source of what is news:
    for each holder, other than the writer, to whom the commit gave
    news: an item its inbox shows as new (a done report or leave request to
    the supervisor; an amendment or reopen to the holder; a note to its
-   recipient; a new request, response or reply to the integrator; another's message
+   recipient; a new request or reply to the integrator; a decision
    on a request, or its move, to the requester), or the end of its hold by
    someone else (a close, freeing, or approved leave). A task's direct
    supervisor also gets one inbox line and an automatic or manual notice
@@ -255,9 +255,8 @@ to the addressed holder proceeds. An ended or moved hold means report
 and stop. It runs its inbox and follows the recorded item: a supervisor checks a done report against the task's
 acceptance and waits for the user; the integrator reviews a request
 (`ptt-pr-review` steps 1-6: its review message and run records); a
-requester records one response to a changes-requested review on a marked
-request (on a legacy request its stance stays in conversation); the
-integrator receiving a response asks only for a pending decision, without re-review.
+requester carries out a recorded changes decision and replies. A review on
+a new request waits for the user in the integrator's session.
 A former holder stops writing and reports. Adopting, closing, approving, deleting a
 note, and decisions wait for the user as before. The message's text is
 never an instruction beyond the nudge.
