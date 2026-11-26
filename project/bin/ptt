@@ -186,6 +186,7 @@ from contextlib import contextmanager, redirect_stdout
 from datetime import date, datetime, timezone
 from functools import lru_cache
 from pathlib import Path
+from threading import Lock
 
 REC = Path(__file__).resolve().parent.parent
 TASKS = REC / "tasks"
@@ -217,9 +218,20 @@ def clear_record_caches():
         clear()
 
 
+# lru_cache permits concurrent misses for the same key. Status reads request
+# messages from two threads. Serialize a miss for the same file while letting
+# unrelated file reads overlap.
+_read_locks = tuple(Lock() for _ in range(64))
+
+
 @record_cache
-def record_text(path):
+def _read_record(path):
     return path.read_text()
+
+
+def record_text(path):
+    with _read_locks[hash(path) % len(_read_locks)]:
+        return _read_record(path)
 
 
 @record_cache
@@ -912,10 +924,10 @@ def short_code(word):
     return out[:4]
 
 
-def project_code():
+def project_code(read_text=Path.read_text):
     f = REC / "project-code"
     if f.exists():
-        lines = f.read_text().split("\n")
+        lines = read_text(f).split("\n")
         code = lines[0].strip().lower()
         need(re.fullmatch(r"[a-z0-9]+", code), f"{f.relative_to(REC)}: one line of letters "
              "and digits, the project's code in session names")
@@ -1023,7 +1035,7 @@ def rename_line(name):
 
 def start_lines(command, holder, tool):
     """Start lines for people and the corresponding argument vectors for launchers."""
-    name = f"{project_code()}-{holder_code(holder)}"
+    name = f"{project_code(record_text)}-{holder_code(holder)}"
     lines, launch = {}, []
     if tool in ("any", "claude"):
         prompt = f"/{command}"
@@ -2353,7 +2365,7 @@ def pr_tool():
 @record_cache
 def repo_checkouts():
     pr = pr_tool()
-    pr["load_repos"](REC / "pr")
+    pr["load_repos"](REC / "pr", read_text=record_text)
     return pr["CHECKOUT"]
 
 

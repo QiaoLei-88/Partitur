@@ -287,7 +287,7 @@ class Heads:
             self.notes.append(f"no request table ({root / 'repos'}): requests not consulted")
         else:
             try:
-                self.pr.load_repos(root)
+                self.pr.load_repos(root, read_text=ptt["record_text"] if ptt else Path.read_text)
             except SystemExit as e:
                 self.requests = []
                 self.notes.append(f"request table unreadable: {e}")
