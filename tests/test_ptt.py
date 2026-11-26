@@ -2017,6 +2017,79 @@ else:
         (self.rec / "project-code").write_text("changed\n")
         self.assertIn("/rename prtr-trck-t1-closed-2", self.ptt("inbox", session="W").stdout)
 
+    def test_status_reports_live_handovers_without_touching_markers(self):
+        integrator = self.ptt("take", "integrator", session="I").stdout.strip()
+        designer = self.ptt("take", "designer", session="D").stdout.strip()
+        directory = self.rec / ".git/ptt-handover"
+
+        def snapshot():
+            return {p.name: (p.read_bytes(), p.stat().st_mtime_ns) for p in directory.iterdir()}
+
+        def status():
+            before = snapshot()
+            state = json.loads(self.ptt("status", "--json").stdout)
+            self.assertEqual(snapshot(), before)
+            return {h["name"]: h["handover"] for h in state["holders"]}
+
+        self.ptt("handover", designer, session="D")
+        marker = directory / designer
+        marker.write_text(re.sub(r"time=.+", "time=1577934245.125", marker.read_text()))
+        expected = dict(at="2020-01-02T03:04:05.125000Z", session_id="D")
+        self.assertEqual(status(), {designer: expected, integrator: None})
+        self.ptt("handover", integrator, session="I")
+        before = snapshot()
+        text = self.ptt("status").stdout
+        self.assertEqual(snapshot(), before)
+        self.assertIn(f"({designer}, handover {expected['at']})", text)
+        self.assertIn(f"integrator: {integrator} (handover ", text)
+
+        path = self.rec / "handoff/integrator.md"
+        path.parent.mkdir(exist_ok=True)
+        path.write_text("Updated.\n")
+        self.ptt("record", "-m", "status", str(path), session="I")
+        self.assertEqual(status(), {designer: expected, integrator: None})
+        original = marker.read_text()
+        for bad in (original.replace("session=D", "session=elsewhere"),
+                    re.sub(r"commit=.+", "commit=" + "a" * 40, original),
+                    original.replace("time=1577934245.125", "time=nan")):
+            marker.write_text(bad)
+            self.assertIsNone(status()[designer])
+
+        marker.write_text(original)
+        self.ptt("leave", designer, session="D")
+        successor = self.ptt("take", "designer", session="E").stdout.strip()
+        self.assertEqual(status(), {successor: None, integrator: None})
+        self.assertTrue(marker.exists())
+
+    def test_handover_ranges_match_git_with_multiple_bases_and_a_merge(self):
+        # A side branch can be the marker's base even after records history moves.
+        module = runpy.run_path(str(self.rec / "bin/ptt"))
+
+        def git(*args):
+            return run("git", "-C", str(self.rec), *args).stdout.strip()
+
+        root = git("rev-parse", "HEAD")
+        git("checkout", "-qb", "side")
+        git("commit", "--allow-empty", "-qm", "side write", "-m", "by worker-T0001.2")
+        side = git("rev-parse", "HEAD")
+        git("checkout", "-q", "master")
+        git("commit", "--allow-empty", "-qm", "main write", "-m", "by worker-T0001)")
+        main = git("rev-parse", "HEAD")
+        bases = {"worker-T0001": side, "worker-T0001.2": main, "worker-T0001.3": root,
+                 "worker-T0002": "f" * 40}
+        check = module["unchanged_handovers"]
+        for merge in (False, True):
+            if merge:
+                git("merge", "-q", "--no-ff", "--no-edit", "side")
+            head = git("rev-parse", "HEAD")
+            for subset in (bases, {name: side for name in bases}):
+                expected = {name for name, base in subset.items() if base != "f" * 40 and
+                            not git("log", "-1", "--format=%H", "-E", "--grep",
+                                    module["write_pattern"](name), f"{base}..{head}")}
+                with patch("subprocess.Popen", wraps=subprocess.Popen) as commands:
+                    self.assertEqual(check(head, subset), expected)
+                    self.assertEqual(commands.call_count, 1)
+
     def test_resume_without_a_name_lists_a_single_handover_and_binds_nothing(self):
         i = self.ptt("take", "integrator", session="A").stdout.strip()
         d = self.ptt("take", "designer", session="D").stdout.strip()

@@ -1141,15 +1141,15 @@ def holdings():
     return out
 
 
-def writes_by(name):
-    """git log options selecting commits written by holder NAME."""
-    return ["-E", "--grep", rf"by {re.escape(name)}([^A-Za-z0-9.-]|$)"]
+def write_pattern(name):
+    """Match the holder attribution anywhere in a records commit message."""
+    return rf"by {re.escape(name)}([^A-Za-z0-9.-]|$)"
 
 
 @record_cache
 def last_write(name):
     """The time of NAME's last commit in the records, or None."""
-    out = git("log", "-1", "--format=%ct", *writes_by(name), check=False).stdout.strip()
+    out = git("log", "-1", "--format=%ct", "-E", "--grep", write_pattern(name), check=False).stdout.strip()
     return int(out) if out else None
 
 
@@ -1167,22 +1167,102 @@ def handover_dir():
     return git_dir() / "ptt-handover"
 
 
-def handover(name, binding):
-    """NAME's handover marker if it is still valid, else None (and it is
-    removed). It lapses by events, never by age: when the holder writes again
-    after it, its binding moves, or its hold ends."""
-    f = handover_dir() / name
-    if not f.exists():
-        return None
-    m = dict(line.split("=", 1) for line in f.read_text().splitlines() if "=" in line)
-    valid = (binding is not None and m.get("session") == binding
-             and git("cat-file", "-e", m.get("commit", "") + "^{commit}", check=False).returncode == 0
-             and not git("log", "-1", "--format=%H", *writes_by(name),
-                         f"{m['commit']}..HEAD", check=False).stdout.strip())
-    if not valid:
-        f.unlink(missing_ok=True)
-        return None
-    return m
+def handovers(bindings, *, clean=False):
+    """Read live holders' markers. Only the locked resume command removes stale ones."""
+    directory = handover_dir()
+    try:
+        names = bindings.keys() & os.listdir(directory)
+    except FileNotFoundError:
+        return {}
+    markers = {}
+    for name in names:
+        path = directory / name
+        try:
+            lines = path.read_text().splitlines()
+        except FileNotFoundError:
+            continue
+        except UnicodeDecodeError:
+            lines = []
+        binding = bindings[name]
+        fields = dict(line.split("=", 1) for line in lines if "=" in line)
+        if not binding or fields.get("session") != binding:
+            continue
+        if not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", fields.get("commit", "")):
+            continue
+        try:
+            stamp = datetime.fromtimestamp(float(fields["time"]), timezone.utc)
+        except (KeyError, ValueError, OverflowError, OSError):
+            continue
+        markers[name] = (fields["commit"], stamp)
+
+    valid = set()
+    if markers:
+        head = head_commit()
+        pending = {name: base for name, (base, _) in markers.items() if base != head}
+        valid = set(markers) - pending.keys()
+        if pending:
+            valid.update(unchanged_handovers(head, pending))
+    if clean:
+        for name in names - valid:
+            (directory / name).unlink(missing_ok=True)
+    return {name: markers[name][1] for name in valid}
+
+
+def unchanged_handovers(head, bases):
+    """Check every base..head range in one Git walk, including across merges."""
+    commits = set(bases.values())
+    revisions = [head, *(base + "^{commit}" for base in commits)]
+    if len(commits) == 1:
+        # This parent's entire history is outside every range.
+        revisions.append("^" + next(iter(commits)) + "^")
+    # Let Git stream in its default order. Requesting topological order can
+    # make it read the entire repository before returning even the first row.
+    args = ["git", "-C", str(REC), "log", "--ignore-missing", "--no-patch",
+            "--no-show-signature", "--no-notes", "--log-size", "--format=%H %P%n%B", *revisions, "--"]
+    graph = {}
+    remaining = commits.copy()
+    cursor = head
+    with subprocess.Popen(args, stdout=subprocess.PIPE) as log:
+        for size_line in log.stdout:
+            size = int(size_line.split()[2])
+            header, _, message = log.stdout.read(size).partition(b"\n")
+            log.stdout.read(1)  # Git terminates each sized record with a newline.
+            commit, *parents = header.decode("ascii").split()
+            graph[commit] = (parents, message)
+            # Once all bases occur on HEAD's unbroken single-parent prefix,
+            # older history is outside every range. A merge or divergent tip
+            # can require the full graph. Git also omits nonexistent tips.
+            while cursor in graph:
+                remaining.discard(cursor)
+                chain, _ = graph[cursor]
+                cursor = chain[0] if len(chain) == 1 else None
+            if not remaining:
+                log.stdout.close()
+                break
+        else:
+            if log.wait():
+                die("could not read the records history for handovers")
+
+    def ancestors(start):
+        seen = set()
+        todo = [start]
+        while todo:
+            commit = todo.pop()
+            if commit in graph and commit not in seen:
+                seen.add(commit)
+                todo.extend(graph[commit][0])
+        return seen
+
+    current = ancestors(head)
+    valid = set()
+    for base in commits & graph.keys():
+        later = current - ancestors(base)
+        for name, marker_commit in bases.items():
+            if marker_commit == base:
+                pattern = re.compile(write_pattern(name).encode("ascii"), re.MULTILINE)
+                if not any(pattern.search(graph[commit][1]) for commit in later):
+                    valid.add(name)
+    return valid
 
 
 def bound_here():
@@ -1327,17 +1407,16 @@ def resume_list():
     resume; never choose one: continuing is the user's explicit instruction."""
     held = holdings()
     sid = session_id()
-    marked = [(n, handover(n, s[-1] if s else None)) for n, _, s in held]
-    marked = [(n, m) for n, m in marked if m]
+    marked = handovers({n: s[-1] if s else None for n, _, s in held}, clean=True)
     rows = []
     for n, _, s in held:
         if sid and s and s[-1] == sid:
             continue
-        m = dict(marked).get(n)
+        m = marked.get(n)
         t = last_write(n)
         busy = t is not None and time.time() - t < 600 and not m
         rows.append((0 if m else 1, -(t or 0), n,
-                     f"handover left {ago(float(m['time']))}" if m else
+                     f"handover left {ago(m.timestamp())}" if m else
                      f"last write {ago(t)}" + ("; may still be working" if busy else "")))
     if not rows:
         print("no holder to continue; `ptt who` lists the holders")
@@ -2791,6 +2870,11 @@ def records_status():
         tasks, requests = infos(), open_requests()
         holders, unread = status_holders(tasks)
         directory_times, created, revised = history.result()
+    marked = handovers({h["name"]: h["session_id"] for h in holders})
+    for h in holders:
+        stamp = marked.get(h["name"])
+        h["handover"] = (dict(at=stamp.isoformat().replace("+00:00", "Z"), session_id=h["session_id"])
+                         if stamp else None)
     by_name = {h["name"]: h for h in holders}
     rows = []
     since = {}
@@ -2907,10 +2991,17 @@ def cmd_status(a):
         if r["carry"]:
             print(f"    {r['carry']}")
     print("Flow")
+    handover_labels = {}
+    for h in state["holders"]:
+        handover_labels[h["name"]] = "handover " + h["handover"]["at"] if h["handover"] else "no handover"
+        if h["role"] == "integrator":
+            print(f"  integrator: {h['name']} ({handover_labels[h['name']]})")
     for i in state["tasks"]:
         if i["state"] in ("closed", "cancelled"):
             continue
         detail = i["holder"] or ", ".join(short_task(dep[1:]) for dep in i["blocked_by"])
+        if i["holder"]:
+            detail += ", " + handover_labels[i["holder"]]
         print(f"  {short_task(i['id'][1:])} {i['slug']}: {i['state']}"
               + (f" ({detail})" if detail else ""))
     for offer in state["takeable"]:
