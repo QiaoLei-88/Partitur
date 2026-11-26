@@ -92,7 +92,12 @@ neither the records nor the session ID identify a tool.
 A cleanup row names the run creator (including an ended holder), gives the
 count of run records with candidates, and waits on `user`. Its detail object
 contains `holder` and an integer `count`, also shown in the terminal.
-Status reads run headers, resolves their heads and citations, and counts
+Status caches parsed run headers in the unversioned file
+`test-runs/.partitur-run-headers-v1` (SHA-256 line and a JSON map keyed by
+run directory name). Each call checks the current directories and each
+`run.md` modification time, change time, size, and inode. Missing or corrupt
+indexes are rebuilt from the headers and replaced atomically when writable.
+Status resolves their heads and citations, and counts
 uncited runs of concluded heads or cited ones with a valid declared build
 directory still present. It checks declared paths directly. It never walks
 a run tree, infers directories, or measures sizes. The row disappears when

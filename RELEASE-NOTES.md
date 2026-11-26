@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Repeated status checks reuse unchanged run headers for cleanup counts.
 - For new requests the user decides directly in the integrator's session
   after review. A changes decision authorizes the author to implement and
   reply. Decision rows show the review, recommendation and required IDs.
