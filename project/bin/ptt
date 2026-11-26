@@ -874,13 +874,13 @@ def level(number):
     return 0 if number == ROOT else len(number.split("."))
 
 
-def supervisor(number):
+def supervisor(number, task_holders=None):
     """The holder name supervising task `number`: "user" for the root design
     task, the holder of the parent design task otherwise, or None if vacant."""
     if number == ROOT:
         return "user"
     parent = ROOT if "." not in number else number.rsplit(".", 1)[0]
-    return get(parent)["holder"]
+    return get(parent)["holder"] if task_holders is None else task_holders.get(parent)
 
 
 def held_by(name):
@@ -2201,17 +2201,21 @@ def cmd_whoami(a):
                   f"session {holder['session_name'] or 'unknown'}  unseen {holder['unseen']}")
         print("use `ptt status`")
         return
-    if not a.name:
-        a.name = bound_here()
-        if not a.name:
-            print("this session holds nothing" + ("" if session_id() else
+    # Ended tasks have no current binding. Avoid loading their histories for
+    # a single identity lookup; the all-holders report also needs their news.
+    tasks = [raw_info(task) for task in all_tasks() if task[0] == "open"]
+    sid = session_id()
+    for identity, held, _ in live_holders(tasks):
+        if identity["name"] == a.name or (not a.name and sid and identity["session_id"] == sid):
+            a.name = identity["name"]
+            break
+    else:
+        if a.name:
+            print(f"{a.name} holds nothing; take a role or task with `ptt take`")
+        else:
+            print("this session holds nothing" + ("" if sid else
                   " that ptt can see (no session ID); name the holder: ptt whoami NAME"))
-            return
-    held = held_by(a.name)
-    if not held:
-        print(f"{a.name} holds nothing; take a role or task with `ptt take`")
         return
-    identity = holder_identity(a.name, held)
     if held[0] == "role":
         print(f"{a.name}: {identity['role']}; supervisor: the user")
     else:
@@ -2222,7 +2226,6 @@ def cmd_whoami(a):
         print(f"{a.name}: {identity['kind']} task {identity['task']}-{identity['slug']}, level "
               f"{identity['level']}, generation {i['takes']}; supervisor {sup}")
         print(f"charter: {(i['dir'] / 'charter.md').relative_to(REC.parent)}")
-    sid = session_id()
     if identity["session_id"]:
         print("session: " + ("this one" if identity["session_id"] == sid else
                              f"another one; continue here with `ptt resume {a.name}`"))
@@ -2707,7 +2710,7 @@ def waiting_rows(tasks, requests, directory_times=None):
         yield row(f"note {f}", "read the note", actor, path, ("notes", "", f), detail=detail)
 
 
-def holder_identity(name, held, recorded=None):
+def holder_identity(name, held, task_holders):
     task = held[1] if held[0] == "task" else None
     if task:
         number = task["number"]
@@ -2719,23 +2722,31 @@ def holder_identity(name, held, recorded=None):
     return dict(name=name, role=role, task=tid(number) if task else None,
                 kind=task["kind"] if task else role, slug=task["slug"] if task else role,
                 level=level(number) if task else 0,
-                supervisor=(supervisor(number) or "user") if task else "user",
-                session_id=sid, session_name=session_name_of(d), tool=session_tool(sid, recorded))
+                supervisor=(supervisor(number, task_holders) or "user") if task else "user",
+                session_id=sid, session_name=session_name_of(d))
 
 
-def status_holders(tasks):
-    holders, unread = [], {}
+def live_holders(tasks):
+    task_holders = {i["number"]: i["holder"] for i in tasks}
     live = [(i["holder"], ("task", i), i["dir"]) for i in tasks if i["holder"]]
     integ = role_state("integrator")[0]
     if integ:
         live.insert(0, (integ, ("role", "integrator"), ROLES / "integrator"))
-    recorded = recorded_tools()       # read the events once, not once per holder
-    marks = valid_marks(name for name, _, _ in live)
-    bases = {name: inbox_base(name, d, marks) for name, _, d in live}
-    diffs = holder_diffs(set(bases.values()))
     for name, held, d in live:
+        yield holder_identity(name, held, task_holders), held, d
+
+
+def status_holders(tasks):
+    holders, unread = [], {}
+    live = list(live_holders(tasks))
+    recorded = recorded_tools()       # read the events once, not once per holder
+    marks = valid_marks(h["name"] for h, _, _ in live)
+    bases = {h["name"]: inbox_base(h["name"], d, marks) for h, _, d in live}
+    diffs = holder_diffs(set(bases.values()))
+    for identity, held, d in live:
+        name = identity["name"]
         items = set()
-        identity = holder_identity(name, held, recorded)
+        identity["tool"] = session_tool(identity["session_id"], recorded)
         permitted = "any" if identity["role"] else held[1]["tool"]
         _, identity["resume"] = start_lines(f"ptt-resume {name}", name, permitted)
         base = bases[name]

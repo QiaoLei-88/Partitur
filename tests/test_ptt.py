@@ -189,6 +189,25 @@ else:
         self.assertIn("only the user", self.refused("free", "integrator", "--as", d,
                                                     "--reason", "x"))
 
+    def test_single_whoami_reads_only_live_task_histories(self):
+        self.designer()
+        archived = self.rec / "tasks/done/T0001-finished"
+        archived.mkdir(parents=True)
+        (archived / "0001-close.md").write_text("---\nevent: close\n---\n")
+        tool = runpy.run_path(str(self.rec / "bin/ptt"))
+        read = Path.read_text
+        paths = []
+
+        def track(path):
+            paths.append(path)
+            return read(path)
+
+        out = StringIO()
+        with patch.object(Path, "read_text", track), redirect_stdout(out):
+            tool["cmd_whoami"](SimpleNamespace(name="designer-g1"))
+        self.assertIn("supervisor user", out.getvalue())
+        self.assertFalse(any(archived in path.parents for path in paths))
+
     def test_root_design_task_stays_open(self):
         d = self.designer()
         self.assertIn("level 0, generation 1", self.ptt("whoami", d).stdout)
