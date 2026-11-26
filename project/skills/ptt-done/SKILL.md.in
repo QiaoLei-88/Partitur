@@ -16,12 +16,15 @@ writes; other work needs AtE (rules file).
    nothing new. A criterion without such a record, or observed only on a
    proxy, is not met unless the user confirmed it; state unknowns and
    skipped work as such.
-2. Disk: follow `/ptt-disk` for your own run records and your scratchpad
-   (`<records>/skills/ptt-disk/SKILL.md`, steps 1-8): inventory, the
-   reviewed commands, inspection of inferred build directories, removal only
-   on AtE. Runs whose head is still open (an undecided request) stay; say so.
-3. Write that check, criterion by criterion, into `status.md`, with what was
-   removed or kept and why. Keep machine verification (Tested), model
+2. For this session's scratchpad follow `/ptt-disk`
+   (`<records>/skills/ptt-disk/SKILL.md`). For run records, the `ptt done`
+   command in step 4 prints this holder's candidates, total, and commands.
+   Report that list to the user and ask for a decision. Say which runs stay
+   because their head is open. Inspect inferred build directories before
+   proposing them and keep any that hold evidence. Follow `/ptt-disk` to
+   recheck and run the approved commands only on the user's AtE.
+3. Write that check, criterion by criterion, into `status.md`, including any
+   earlier disk decision and its outcome. Keep machine verification (Tested), model
    review, and user approval separate (rules file, reviews and done
    reports), with references for each. Record it:
    `<records>/bin/ptt record -m "task <N>: status" <status.md>`.

@@ -2738,7 +2738,7 @@ def record_since(path, created, revised):
         return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(int(stamp)))
 
 
-def project_status():
+def records_status():
     with ThreadPoolExecutor(max_workers=1) as reader:
         history = reader.submit(recent_record_times)
         tasks, requests = infos(), open_requests()
@@ -2791,6 +2791,25 @@ def project_status():
                     for d, r in requests])
 
 
+def project_status():
+    if not (REC.parent / "test-runs").is_dir():
+        return records_status()
+    tool = runpy.run_path(str(REC / "bin" / "test-run"))
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        inventory = pool.submit(tool["cleanup_by_holder"], globals())
+        state = records_status()
+        counts = inventory.result()
+        cleanup = []
+        for owner, count in sorted(counts.items()):
+            noun = "run record" if count == 1 else "run records"
+            cleanup.append(dict(item=f"{owner} has {count} {noun} to clean up",
+                                step="waits on the user's decision", actor="user",
+                                seen=None, since=None, carry=None, carry_command=None,
+                                detail=dict(holder=owner, count=count)))
+    state["rows"] = cleanup + state["rows"]
+    return state
+
+
 def wait_duration(since, now):
     if since is None:
         return ""
@@ -2828,7 +2847,7 @@ def cmd_status(a):
             print(f"Waiting on {actor}")
         seen = {True: "seen", False: "unseen", None: "no read receipt"}[r["seen"]]
         print(f"  {r['item']}: {r['step']} ({seen}){wait_duration(r['since'], now)}")
-        if r["detail"]:
+        if r["detail"] and "review" in r["detail"]:
             print(f"    {decision_line(r['detail'])}")
         if r["carry"]:
             print(f"    {r['carry']}")
@@ -3001,6 +3020,13 @@ def run_main():
                 check_session(None if actor == "user" else actor)
             ACTOR = actor or bound_here()
             run(a)
+        if a.cmd == "done" and (REC.parent / "test-runs").is_dir():
+            # The done event is committed. Inventory without holding the records lock.
+            try:
+                tool = runpy.run_path(str(REC / "bin" / "test-run"))
+                tool["report_done_cleanup"](a.as_)
+            except OSError as e:
+                print(f"done was recorded; cleanup inventory unavailable: {e}", file=sys.stderr)
     else:
         clear_record_caches()
         check_format()

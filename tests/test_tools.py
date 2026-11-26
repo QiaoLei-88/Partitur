@@ -4,6 +4,7 @@ each in a temporary directory.
 Run: python3 -m unittest discover -s tests   (from the repository root)
 """
 import json
+import runpy
 import hashlib
 import os
 import re
@@ -13,6 +14,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent.parent
 PROJECT_BIN = HERE / "project" / "bin"
@@ -415,9 +417,9 @@ class RunGc(unittest.TestCase):
         self.assertIn("CMakeCache.txt", out)
         inferred = out.split("\ninferred build directories:", 1)[1].split(
             "\ncommands", 1)[0]
-        other_line = next(line for line in inferred.splitlines()
-                          if line.startswith(other_cited.name))
-        self.assertIn("someone", other_line)
+        self.assertNotIn(other_cited.name, inferred)
+        other_line = next(line for line in out.splitlines() if line.startswith(other_cited.name))
+        self.assertIn("nothing (not yours; not inspected)", other_line)
         self.assertIn("pr/open/000002-wip/0001-request.md", out)
         self.assertRegex(out, r"code [0-9a-f]{7}")
         self.assertRegex(out, r"records [0-9a-f]{7}")
@@ -443,6 +445,116 @@ class RunGc(unittest.TestCase):
         out = self.gc("--as", "me", "--request", "2").stdout
         self.assertIn(open_run.name, out)
         self.assertNotIn(free.name, out)
+
+    def test_done_prints_only_the_holders_cleanup_and_open_heads(self):
+        owner = "worker-T0001"
+        self.task("open", "reminder", ["release", "take"])
+        closed = self.branch_commit("finished")
+        self.request("merged", "000001", "finished", closed)
+        open_head = self.branch_commit("working")
+        self.request("open", "000002", "working", open_head)
+        whole = self.make_run("whole run", owner, "finished", closed)
+        cited = self.make_run("cited-run", owner, "finished", closed, files=["build/a"])
+        kept = self.make_run("open-run", owner, "working", open_head)
+        other = self.make_run("other-run", "worker-T0009", "finished", closed)
+        (self.records / "evidence.md").write_text(f"Run {cited.name}.")
+        self.records_commit()
+
+        gc = self.gc("--as", owner).stdout
+        done = run("python3", str(self.records / "bin/ptt"), "done", "1", "--as", owner).stdout
+        self.assertIn("reported;", done)
+        self.assertIn(f"{whole.name}: all", done)
+        self.assertIn(f"{cited.name}: build: 1 inferred", done)
+        self.assertIn(f"{kept.name}: kept (head open", done)
+        self.assertNotIn(other.name, done)
+        self.assertIn("ask before removing", done)
+        self.assertEqual(self.commands(done), self.commands(gc))
+        self.assertEqual(len(self.commands(done)), 2)
+        self.assertEqual(done.split("commands (")[1].splitlines()[0],
+                         gc.split("commands (")[1].splitlines()[0])
+        self.assertTrue(whole.exists())
+        self.assertTrue((cited / "build").exists())
+
+    def test_done_without_owned_runs_prints_no_list(self):
+        self.task("open", "reminder", ["release", "take"])
+        self.records_commit()
+        out = run("python3", str(self.records / "bin/ptt"), "done", "1",
+                  "--as", "worker-T0001").stdout
+        self.assertIn("reported;", out)
+        self.assertNotIn("commands", out)
+        self.assertNotIn("ask before removing", out)
+
+    def test_detailed_inventory_visits_only_eligible_trees_once(self):
+        cited = self.cited_run(files=["build/a", "cmake/CMakeCache.txt", "keep/log"])
+        head = self.branch_commit("working")
+        self.request("open", "000002", "working", head)
+        self.make_run("open-run", "me", "working", head, files=["build/a"])
+        self.make_run("foreign-run", "other", "feat", self.base, files=["build/a"])
+        tool = runpy.run_path(str(self.records / "bin/test-run"))
+        with patch("os.scandir", wraps=os.scandir) as scan:
+            runs = list(tool["owned_inventory"]("me"))
+        record = next(r for r in runs if r.path == cited)
+        self.assertEqual({t.path for t in record.targets}, {cited / "build", cited / "cmake"})
+        visits = [Path(c.args[0]) for c in scan.call_args_list
+                  if self.runs in Path(c.args[0]).parents]
+        expected = [cited, cited / "build", cited / "cmake", cited / "keep"]
+        self.assertCountEqual(visits, expected)
+        from argparse import Namespace
+        args = Namespace(as_="me", paths=[], request=None, root=self.runs)
+        with patch("os.scandir", wraps=os.scandir) as scan:
+            tool["plan"](args)
+        self.assertCountEqual([Path(c.args[0]) for c in scan.call_args_list
+                               if self.runs in Path(c.args[0]).parents], expected)
+
+    def test_status_tracks_cleanup_by_creator_until_the_candidates_are_gone(self):
+        owner = "worker-T0001"
+        self.task("done", "finished", ["release", "take", "done", "close"])
+        head = self.branch_commit("finished")
+        self.request("merged", "000001", "finished", head)
+        whole = self.make_run("20260101T000000Z-aaaaaaa", owner, "finished", head)
+        cited = self.make_run("20260101T000001Z-bbbbbbb", owner, "finished", head,
+                              builds="objects", files=["objects/a", "keep"])
+        other = self.make_run("20260101T000002Z-ccccccc", "designer-g1", "finished", head)
+        self.make_run("20260101T000003Z-ddddddd", "unknown", "finished", head)
+        inferred = self.make_run("20260101T000004Z-eeeeeee", owner, "finished", head,
+                                 files=["build/log"])
+        log_only = self.make_run("20260101T000005Z-ffffff0", owner, "finished", head)
+        git(self.code, "commit", "-q", "--allow-empty", "-m", f"Evidence: {log_only.name}")
+        records_only = self.make_run("20260101T000006Z-ffffff1", owner, "finished", head)
+        legacy = self.make_run("named-run", owner, "finished", head)
+        prefix = self.make_run("20260101T000007Z-2026010", owner, "finished", head)
+        overlap = self.make_run("20260101T000008Z-abcdef0", owner, "finished", head)
+        (self.records / "evidence.md").write_text(f"{cited.name} and {inferred.name} and {legacy.name}")
+        (self.records / "legacy.txt").write_bytes(
+            b"\xff " + (prefix.name + overlap.name[7:]).encode("ascii"))
+        self.records_commit(f"Evidence: {records_only.name}")
+
+        def status(*args):
+            return run("python3", str(self.records / "bin/ptt"), "status", *args).stdout
+
+        def cleanup_rows():
+            return [row for row in json.loads(status("--json"))["rows"]
+                    if "count" in (row["detail"] or {})]
+
+        rows = cleanup_rows()
+        self.assertEqual({r["detail"]["holder"] for r in rows}, {owner, "designer-g1"})
+        row = next(r for r in rows if r["detail"]["holder"] == owner)
+        self.assertEqual(row["actor"], "user")
+        self.assertIn("2 run records to clean up", row["item"])
+        self.assertEqual(row["step"], "waits on the user's decision")
+        self.assertEqual(row["detail"], {"holder": owner, "count": 2})
+        self.assertIn(row["item"], status())
+        tool = runpy.run_path(str(self.records / "bin/test-run"))
+        with patch("os.scandir", wraps=os.scandir) as scan:
+            self.assertEqual(tool["cleanup_by_holder"](), {owner: 2, "designer-g1": 1})
+        self.assertFalse(any(self.runs in Path(c.args[0]).parents for c in scan.call_args_list))
+        shutil.rmtree(whole)
+        shutil.rmtree(cited / "objects")
+        remaining, = cleanup_rows()
+        self.assertEqual(remaining["detail"]["holder"], "designer-g1")
+        self.assertTrue((cited / "keep").exists())
+        shutil.rmtree(other)
+        self.assertEqual(cleanup_rows(), [])
 
     def test_task_heads(self):
         head = self.branch_commit("t1")

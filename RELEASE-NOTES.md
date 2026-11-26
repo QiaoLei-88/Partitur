@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `ptt status` reports run cleanup counts per holder in the terminal and JSON.
+- `test-run gc` measures proposed runs in one pass. Other runs are listed without sizes.
+- `ptt done` prints the reporting holder's run cleanup commands for a user decision.
 - `ptt status` compares holders' inbox marks in one Git call and reuses
   recent history to report wait times faster on large projects.
 - Task and role events now record UTC time in `date:`. Recording a changed
