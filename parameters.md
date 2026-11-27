@@ -56,7 +56,8 @@ Changing one of these means changing the tools or skills that use it.
 | Cleanup cooldown | 14 days after the decision (`bin/pr gc --days N` overrides) | C11 |
 | Authorization words | `AtE`, `AtEiYA` | A2, A3 |
 | Skills | `ptt-take`, `ptt-resume`, `ptt-leave`, `ptt-whoami`, `ptt-status`, `ptt-inbox`, `ptt-mktask`, `ptt-done`, `ptt-close`; `ptt-pr-submit`, `ptt-pr-draft-reply`, `ptt-pr-reply`, `ptt-pr-review`, `ptt-pr-cleanup`; `ptt-disk` | G1, C1 |
-| Tools | `<records>/bin/ptt` (roles and tasks), `bin/pr` (requests), `bin/test-run` | |
+| Tools | `<records>/bin/ptt` (roles and tasks), `bin/pr` (requests), `bin/test-run`; their code in `bin/lib/<tool>.py` | |
+| Bytecode cache | `$XDG_CACHE_HOME/partitur/bytecode/` (an absolute `XDG_CACHE_HOME`), else `~/.cache/partitur/bytecode/`: one file per tool, source hash, and Python version; never in a repository; deleting it is safe; not written under `python3 -B` or `PYTHONDONTWRITEBYTECODE` | |
 
 ## Review messages
 
