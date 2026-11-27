@@ -16,15 +16,24 @@ writes; other work needs AtE (rules file).
    nothing new. A criterion without such a record, or observed only on a
    proxy, is not met unless the user confirmed it; state unknowns and
    skipped work as such.
-2. For this session's scratchpad follow `/ptt-disk`
-   (`<records>/skills/ptt-disk/SKILL.md`). For run records, the `ptt done`
-   command in step 4 prints this holder's candidates, total, and commands.
-   Report that list to the user and ask for a decision. Say which runs stay
-   because their head is open. Inspect inferred build directories before
-   proposing them and keep any that hold evidence. Follow `/ptt-disk` to
-   recheck and run the approved commands only on the user's AtE.
-3. Write that check, criterion by criterion, into `status.md`, including any
-   earlier disk decision and its outcome. Keep machine verification (Tested), model
+2. Before recording status, settle both inventories with the user:
+   - Run `<records>/bin/test-run gc --as <name>` and follow `/ptt-disk` for
+     run records and this session's scratchpad. Report the candidates, total
+     and commands, and which runs stay because their head is open. Worktrees
+     and branches of merged requests belong to the integrator (`/ptt-pr-cleanup`).
+   - Read "Started outside the tools" in the status record. Check against
+     what you started, including when the section is absent. List outstanding
+     entries and how you would stop, remove or keep each one. Use the recorded
+     identities to check individual items.
+   - Show both inventories before asking what to remove, stop or keep.
+     On AtE, carry out only the user's approved actions. Recheck disk commands as
+     `/ptt-disk` directs. Verify each stop or removal, then strike its entry.
+     Keep the user's choice with each retained item. If an action failed or
+     an item's disposition is undecided, report it and settle it before continuing.
+3. Write both outcomes into `status.md`: what was stopped, removed or kept
+   and why, including any earlier decision and its outcome. Say explicitly
+   when an inventory had nothing to settle; identify any Unknown.
+   Write the acceptance check criterion by criterion. Keep machine verification (Tested), model
    review, and user approval separate (rules file, reviews and done
    reports), with references for each. Record it:
    `<records>/bin/ptt record -m "task <N>: status" <status.md>`.
