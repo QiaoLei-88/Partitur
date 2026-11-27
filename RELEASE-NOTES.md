@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Requests and replies pinning a head now refuse commit messages with a
+  subject longer than 72 characters or a body line longer than 100.
 - The rules block asks sessions to refuse an abnormal, rare input that is
   costly to handle, with a clear error, and to report one that cannot be
   refused to the designer instead of inventing handling. Six passages
