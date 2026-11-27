@@ -171,18 +171,13 @@ main-branch merge); an unavailable SHA is shown as unknown.
 """
 import argparse
 import fcntl
-import io
-import json
 import os
 import re
-import runpy
-import shutil
-import socket
 import subprocess
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager, redirect_stdout
+from contextlib import contextmanager
 from datetime import date, datetime, timezone
 from functools import lru_cache
 from pathlib import Path
@@ -275,6 +270,7 @@ def git_dir():
 # update.
 
 def machine_id():
+    import socket
     for f in ("/etc/machine-id", "/var/lib/dbus/machine-id"):
         try:
             return Path(f).read_text().strip()
@@ -336,6 +332,8 @@ def describe(owner):
 def take_dir(path):
     """Create the directory `path` with this process as its owner, atomically:
     an owner file is written into a private directory renamed into place."""
+    import shutil
+    import socket
     tmp = path.with_name(f"{path.name}.{socket.gethostname()}.{os.getpid()}.tmp")
     shutil.rmtree(tmp, ignore_errors=True)
     tmp.mkdir()
@@ -352,6 +350,7 @@ def take_dir(path):
 
 
 def release_dir(path):
+    import shutil
     owner = lock_owner(path)
     if owner and owner.get("machine") == machine_id() and owner.get("pid") == str(os.getpid()):
         shutil.rmtree(path, ignore_errors=True)
@@ -360,6 +359,7 @@ def release_dir(path):
 def break_stale(path, owner):
     """Remove the lock `path` of `owner`, known dead, unless another process
     did so meanwhile; breakers exclude each other with a lock of their own."""
+    import shutil
     breaker = path.with_name(path.name + ".break")
     if not take_dir(breaker):
         dead = lock_owner(breaker)
@@ -413,6 +413,7 @@ def lock():
 def cmd_unlock(a):
     """Remove the records lock if its owner is gone; --force removes one held
     on another machine, for when that machine no longer exists."""
+    import shutil
     path = git_dir() / "ptt.lock.d"
     owner = lock_owner(path)
     if not path.exists():
@@ -456,6 +457,7 @@ def record(message, add=(), remove=(), created=(), undo=None, prepare=None):
     it does.
     The commit's changed files are reported with its id, so that callers
     cite records as written, never inferred."""
+    import shutil
     if ACTOR and ACTOR != "user" and not re.search(rf"by {re.escape(ACTOR)}\b(?![.-])", message):
         message += f" (by {ACTOR})"
     rel = [str(p.relative_to(REC)) for p in (*add, *remove)]
@@ -1106,6 +1108,7 @@ def read_hook_session():
     Codex's UserPromptSubmit (`session_id`), or Antigravity's PreInvocation
     (`conversationId`), whose answer is JSON and which runs before every model
     call of a turn; only the first (`invocationNum` 0) checks the records."""
+    import json
     try:
         event = json.load(sys.stdin)
     except ValueError:
@@ -1125,6 +1128,7 @@ def read_hook_session():
 
 def hook_answer(text):
     """Antigravity's PreInvocation answer: `{}`, or the text as a system message."""
+    import json
     if not text.strip():
         return "{}"
     return json.dumps({"injectSteps": [{"systemMessage": {"systemMessage": text.strip()}}]})
@@ -1435,6 +1439,7 @@ def complete_lines(data):
 
 def json_lines(data):
     """The JSON objects of the complete lines of DATA; other lines are skipped."""
+    import json
     for line in complete_lines(data).splitlines():
         try:
             entry = json.loads(line)
@@ -1489,6 +1494,7 @@ def decoded(path):
     """The bytes of the file at PATH, decompressed if it ends in .zst, with
     a decoder already available (Python's compression.zstd, else the zstd
     program); None if none is."""
+    import shutil
     data = path.read_bytes()
     if path.suffix != ".zst":
         return data
@@ -2441,6 +2447,7 @@ def inbox_base(name, d, marks=None):
 
 @record_cache
 def pr_tool():
+    import runpy
     return runpy.run_path(str(REC / "bin" / "pr"))
 
 
@@ -2923,6 +2930,7 @@ def records_status():
 
 
 def project_status():
+    import runpy
     if not (REC.parent / "test-runs").is_dir():
         return records_status()
     tool = runpy.run_path(str(REC / "bin" / "test-run"))
@@ -2966,6 +2974,7 @@ def decision_line(detail):
 
 
 def cmd_status(a):
+    import json
     state = project_status()
     if a.json:
         # Format 1 readers expect both stance fields, including on direct decisions.
@@ -3074,6 +3083,8 @@ def check_format():
 
 
 def main():
+    import io
+    from contextlib import redirect_stdout
     if sys.argv[1:2] == ["inbox"] and "--quiet" in sys.argv:
         out, failed = io.StringIO(), False
         try:                      # a prompt hook: never fail, never print an error
@@ -3091,6 +3102,7 @@ def main():
 
 
 def run_main():
+    import runpy
     global ACTOR
     ap = argparse.ArgumentParser(prog="ptt", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
