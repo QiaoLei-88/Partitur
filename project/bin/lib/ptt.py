@@ -2658,6 +2658,16 @@ def ended_holds(include_own=False):
     return out
 
 
+def inbox_mark_file(name):
+    return git_dir() / "ptt-inbox" / name
+
+
+def inbox_mark(name):
+    """The records commit up to which NAME's inbox reported its ended holds, or None."""
+    mark_file = inbox_mark_file(name)
+    return mark_file.read_text().strip() if mark_file.exists() else None
+
+
 def ended_note(end, mark):
     """The notice that END's hold has ended, or None if the marker has it."""
     commit = end["commit"]
@@ -2686,9 +2696,8 @@ def inbox_ended(name, quiet):
                 "merge-base", "--is-ancestor", end["commit"], e["commit"],
                 check=False).returncode == 0):
             end = e
-    mark_file = git_dir() / "ptt-inbox" / end["name"]
-    mark = mark_file.read_text().strip() if mark_file.exists() else None
-    line = ended_note(end, mark)
+    mark_file = inbox_mark_file(end["name"])
+    line = ended_note(end, inbox_mark(end["name"]))
     if line:
         print(f"ptt inbox for {end['name']}: {line}" if quiet else line)
         if ended_rename(end):
