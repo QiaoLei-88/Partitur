@@ -2678,6 +2678,39 @@ def ended_note(end, mark):
             f"record nothing more as {end['name']}. This session may be cleared.")
 
 
+def unseen_ends(ends):
+    """The paths of ENDS whose notice the holder's inbox has not yet reported,
+    read without moving a marker. The inbox moves the marker to the records
+    head when it reports an end, so an end is reported once the marker's tree
+    has its event file, in any place of its task (a later cancellation moves
+    the file; event files never change). An uncommitted end and a holder's
+    own leave (no notice) count as reported."""
+    head = tree("HEAD")
+    checks = []
+    for e in ends:
+        rel = e["path"].relative_to(REC)
+        key, place = tree_key(str(rel))
+        if e["line"] and head.get(key, (None,))[0] == place:
+            mark = inbox_mark(e["name"])
+            places = ([rel] + [rel.parents[2] / p / rel.parent.name / rel.name
+                               for p in PLACES if p != place]
+                      if rel.parts[0] == "tasks" else [rel])
+            checks.append((e["path"], [f"{mark}:{path}" for path in places] if mark else []))
+
+    def present(specs):
+        if not specs:
+            return set()
+        found = git("cat-file", "--batch-check=%(objecttype)",
+                    input="".join(spec + "\n" for spec in specs)).stdout.splitlines()
+        return {spec for spec, line in zip(specs, found) if line == "blob"}
+
+    # The current place first; the others only for files not found there.
+    seen = present([specs[0] for _, specs in checks if specs])
+    rest = [(path, specs[1:]) for path, specs in checks if not (specs and specs[0] in seen)]
+    seen |= present([spec for _, specs in rest for spec in specs])
+    return {path for path, specs in rest if not seen.intersection(specs)}
+
+
 def inbox_ended(name, quiet):
     """For a NAME that holds nothing, or the session last bound to a hold
     that ended: say once that it ended, and move the marker."""
@@ -2971,8 +3004,17 @@ def records_status():
         if day and day.endswith("Z"):
             day = datetime.fromisoformat(day[:-1] + "+00:00").astimezone().date().isoformat()
         if day and 0 <= (date.today() - date.fromisoformat(day)).days < 7:
-            ended.append(dict(holder=e["name"], end=e["end"], date=day,
-                              session_name=e["session_name"], ended_session_name=e["ended_session_name"]))
+            ended.append((e, dict(holder=e["name"], end=e["end"], date=day,
+                                  session_name=e["session_name"],
+                                  ended_session_name=e["ended_session_name"])))
+    unseen = unseen_ends([e for e, _ in ended])
+    recorded = recorded_tools() if unseen else None
+    for e, entry in ended:
+        entry["seen"], entry["carry_command"] = e["path"] not in unseen, None
+        if not entry["seen"] and e["sessions"][-1]:
+            tool = session_tool(e["sessions"][-1], recorded)
+            entry["carry_command"] = dict(tool=tool, text=INBOX_COMMANDS.get(tool))
+    ended = [entry for _, entry in ended]
     return dict(format=1, nudges=nudges_on(), rows=rows, holders=holders, ended=ended,
                 tasks=[dict(id=tid(i["number"]), slug=i["slug"], state=i["state"],
                             holder=i["holder"], depends=list(map(tid, i["depends"])),
