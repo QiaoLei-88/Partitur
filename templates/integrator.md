@@ -15,3 +15,7 @@ that exists only in a conversation is lost when the session ends.
 Cleanup the integrator owes, with the date it becomes due.
 
 - (none)
+
+## Started outside the tools
+
+- (none)

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Holders record what they start outside Partitur in their status record.
+  Handover checks those entries and resume reports what is still open.
 - Requests and replies pinning a head now refuse commit messages with a
   subject longer than 72 characters or a body line longer than 100.
 - The rules block asks sessions to refuse an abnormal, rare input that is

@@ -43,6 +43,16 @@ takes, approves recording it (an AtE does not); the work itself needs AtE
      After acting on an amendment, use `<records>/bin/ptt adopt TASK N[,N]
      --as NAME` on the user's AtE; if you disagree, write a note to the designer.
 
+   In your report, tell the user you will keep a "Started outside the tools"
+   section in your status record (the task's `status.md` or `<records>/handoff/integrator.md`).
+   Add the section on first use if absent. As you work, enter one line for
+   each thing you start outside Partitur that outlives its command: processes
+   (including servers and browsers), tmux servers or sessions, sockets,
+   listening ports, and files or directories outside `test-runs/` and the
+   task's worktrees. Give the command, PID or other identifying detail,
+   purpose, and run id if any. Strike the line when stopped or removed.
+   Settle open entries with the user before reporting done or leaving.
+
    Report as the rules file says: an overview line per item, then one topic
    at a time.
 

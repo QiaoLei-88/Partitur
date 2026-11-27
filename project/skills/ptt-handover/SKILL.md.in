@@ -25,6 +25,10 @@ commits code, decides for the user, or clears the session.
      uncommitted changes and unmerged commits in the holder's worktrees
      (`git -C <worktree> status --short` for each worktree of its
      branches); anything else in progress.
+   - Compare "Started outside the tools" with what this session started.
+     Check that items still running or present are listed and that stopped or
+     removed items are struck. Report a missing or stale entry as unfinished
+     work. Leave running items in place during handover.
    - The session's size: `<records>/bin/ptt handover --check NAME`. It
      prints facts, each with its source or `unknown`.
 3. Report as the rules file says, as one topic: the items found under
@@ -48,8 +52,9 @@ commits code, decides for the user, or clears the session.
      record -m "<message>" --as NAME <paths>`;
    - write the unfinished work in a section "Unfinished" of the status
      record (what, where it stands, its next step, by lasting references)
-     and record it the same way; remove an earlier "Unfinished" section's
-     items that are done;
+     and remove an earlier "Unfinished" section's items that are done;
+   - bring "Started outside the tools" up to date and record the status changes
+     together with the unfinished work;
    - leave uncommitted code changes as they are and name them under
      "Unfinished"; never commit code here;
    - run `<records>/bin/ptt handover NAME`;

@@ -139,6 +139,21 @@ class Repo(unittest.TestCase):
         self.assertIn("Then go on read-only as after a take", resume)
         self.assertIn("what remains, from `status.md`", resume)
 
+    def test_holder_tracks_resources_across_sessions(self):
+        section = "Started outside the tools"
+        for name in ("root-status.md", "integrator.md"):
+            self.assertIn("## " + section, (ROOT / "templates" / name).read_text())
+        skills = ROOT / "project" / "skills"
+        for name, phrases in (
+                ("ptt-take", ("Add the section on first use", "command, PID",
+                              "purpose, and run id", "Strike the line")),
+                ("ptt-resume", ("report each unstruck entry", "lacks the section")),
+                ("ptt-handover", ("missing or stale entry as unfinished work",
+                                  "Leave running items in place"))):
+            text = " ".join((skills / name / "SKILL.md.in").read_text().split())
+            for phrase in (section, *phrases):
+                self.assertIn(phrase, text, name)
+
     def test_rename_leads_the_closing_actions_until_the_name_matches(self):
         expected = " ".join("""
             After a take or resume, while the session does not carry its recorded name,
