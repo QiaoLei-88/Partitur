@@ -4,7 +4,7 @@
 
 - The rules block asks sessions to refuse an abnormal, rare input that is
   costly to handle, with a clear error, and to report one that cannot be
-  refused to the designer instead of inventing handling. Seven passages
+  refused to the designer instead of inventing handling. Six passages
   of the block are worded more tightly without changing what they
   require.
 - The rules block asks each commit message to give its intent and effect,
