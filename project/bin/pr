@@ -36,13 +36,13 @@ REPOS = ()
 COOLDOWN_DAYS = 14
 
 
-def load_repos(root):
+def load_repos(root, read_text=Path.read_text):
     """Fill MAIN, CHECKOUT, and REPOS from <root>/repos."""
     global REPOS
     path = root / "repos"
     if not path.is_file():
         sys.exit(f"pr: repository table {path} not found")
-    for n, line in enumerate(path.read_text().splitlines(), 1):
+    for n, line in enumerate(read_text(path).splitlines(), 1):
         parts = line.split("#", 1)[0].split()
         if not parts:
             continue

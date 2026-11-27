@@ -14,7 +14,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 HERE = Path(__file__).resolve().parent.parent
 PROJECT_BIN = HERE / "project" / "bin"
@@ -522,6 +522,37 @@ class RunGc(unittest.TestCase):
         self.assertEqual(details[f"{owner} has 1 run record to clean up"], {"holder": owner, "count": 1})
         self.assertEqual(details["PR 2"], {"review": "0002", "recommendation": "merge",
                                            "required": [], "author": "none", "disputed": []})
+
+    def test_status_header_index_tracks_changes_and_recovers(self):
+        first = self.make_run("first", "me", "topic", self.base)
+        source = runpy.run_path(str(self.records / "bin/test-run"))
+        headers = source["owned_headers"]
+        with patch.dict(headers.__globals__, run_header=Mock(wraps=source["run_header"])):
+            parse = headers.__globals__["run_header"]
+
+            def check(expected, reads):
+                parse.reset_mock()
+                self.assertEqual({p.name: h["by"] for p, h in headers(indexed=True).items()}, expected)
+                self.assertCountEqual([call.args[0].name for call in parse.call_args_list], reads)
+
+            check({"first": "me"}, ["first"])
+            check({"first": "me"}, [])
+            second = self.make_run("second", "you", "topic", self.base)
+            check({"first": "me", "second": "you"}, ["second"])
+            header = first / "run.md"
+            header.write_text(header.read_text().replace("by: me", "by: us"))
+            shutil.rmtree(second)
+            check({"first": "us"}, ["first"])
+            index = self.runs / ".partitur-run-headers-v1"
+            index.write_bytes(index.read_bytes().replace(b'"us"', b'"xx"'))
+            check({"first": "us"}, ["first"])
+            index.unlink()
+            check({"first": "us"}, ["first"])
+            header.unlink()
+            header.symlink_to("run.md")
+            index.write_bytes(b"broken")
+            check({}, [])
+            self.assertEqual(source["read_header_index"](index), {})
 
     def test_status_tracks_cleanup_by_creator_until_the_candidates_are_gone(self):
         owner = "worker-T0001"

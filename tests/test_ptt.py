@@ -189,6 +189,25 @@ else:
         self.assertIn("only the user", self.refused("free", "integrator", "--as", d,
                                                     "--reason", "x"))
 
+    def test_single_whoami_reads_only_live_task_histories(self):
+        self.designer()
+        archived = self.rec / "tasks/done/T0001-finished"
+        archived.mkdir(parents=True)
+        (archived / "0001-close.md").write_text("---\nevent: close\n---\n")
+        tool = runpy.run_path(str(self.rec / "bin/ptt"))
+        read = Path.read_text
+        paths = []
+
+        def track(path):
+            paths.append(path)
+            return read(path)
+
+        out = StringIO()
+        with patch.object(Path, "read_text", track), redirect_stdout(out):
+            tool["cmd_whoami"](SimpleNamespace(name="designer-g1"))
+        self.assertIn("supervisor user", out.getvalue())
+        self.assertFalse(any(archived in path.parents for path in paths))
+
     def test_root_design_task_stays_open(self):
         d = self.designer()
         self.assertIn("level 0, generation 1", self.ptt("whoami", d).stdout)
@@ -1428,6 +1447,36 @@ else:
         rows = json.loads(self.ptt("status", "--json").stdout)["rows"]
         self.assertEqual(next(r["since"] for r in rows if r["item"] == "note old.md"), stamp)
 
+    def test_status_readers_share_the_same_record_during_a_cache_miss(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Event
+        tool = runpy.run_path(str(self.rec / "bin/ptt"))
+        record = self.rec / "item.md"
+        started, second_reader = Event(), Event()
+        calls = []
+
+        def read(path):
+            calls.append(path)
+            started.set()
+            self.assertTrue(second_reader.wait(5))
+            time.sleep(0.05)  # let the second reader reach the outstanding miss
+            return "---\nby: me\n---\nbody"
+
+        def body():
+            second_reader.set()
+            return tool["record_text"](record)
+
+        with patch.object(Path, "read_text", read), ThreadPoolExecutor(max_workers=2) as pool:
+            fields = pool.submit(tool["front_matter"], record)
+            self.assertTrue(started.wait(5))
+            text = pool.submit(body)
+            self.assertEqual(fields.result(), ({"by": "me"}, "body"))
+            self.assertTrue(text.result().endswith("body"))
+            self.assertEqual(calls, [record])
+        record.write_text("new")
+        tool["clear_record_caches"]()
+        self.assertEqual(tool["record_text"](record), "new")
+
     def test_status_time_on_project_sized_records(self):
         from statistics import median
         stamp = "2026-01-02T03:04:05Z"
@@ -1479,8 +1528,8 @@ else:
             self.assertEqual(sum(h["unseen"] for h in report["holders"]), 10)
             self.assertEqual(sum(r["item"].startswith("note ") for r in report["rows"]), 20)
         # Three fresh processes on the synthetic records: ~0.25 s median on the
-        # development machine. Allow 1 s for variation in CI and local storage.
-        self.assertLess(median(elapsed), 1.0, f"status wall seconds: {elapsed}")
+        # development machine. Allow 0.75 s for variation in CI and local storage.
+        self.assertLess(median(elapsed), 0.75, f"status wall seconds: {elapsed}")
 
     def test_status_times_each_wait_from_its_record(self):
         def status(as_json):

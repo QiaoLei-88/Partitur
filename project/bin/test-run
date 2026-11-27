@@ -44,14 +44,18 @@ them. Every command is static: `rm -rf -- '<absolute path>'` for a directory,
 `rm -- '<absolute path>'` for anything else, without globs or variables.
 """
 import argparse
+import errno
+import hashlib
 import importlib.machinery
 import importlib.util
+import json
 import os
 import re
 import shlex
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -283,7 +287,7 @@ class Heads:
             self.notes.append(f"no request table ({root / 'repos'}): requests not consulted")
         else:
             try:
-                self.pr.load_repos(root)
+                self.pr.load_repos(root, read_text=ptt["record_text"] if ptt else Path.read_text)
             except SystemExit as e:
                 self.requests = []
                 self.notes.append(f"request table unreadable: {e}")
@@ -728,18 +732,74 @@ def print_commands(commands):
             print(f"  {command}")
 
 
-def owned_headers(owner=None):
-    """Read run.md headers directly from immediate, non-symlink run directories."""
+def read_header_index(path):
+    """A checksum covers both the stat keys and the cached fields."""
+    try:
+        digest, payload = path.read_bytes().split(b"\n", 1)
+        if hashlib.sha256(payload).hexdigest().encode() == digest:
+            entries = json.loads(payload)
+            if isinstance(entries, dict):
+                return entries
+    except (OSError, ValueError, RecursionError):
+        pass
+    return None
+
+
+def write_header_index(path, entries):
+    payload = json.dumps(entries, separators=(",", ":")).encode()
+    temp = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=path.parent, prefix=path.name + ".",
+                                         delete=False) as stream:
+            temp = Path(stream.name)
+            stream.write(hashlib.sha256(payload).hexdigest().encode() + b"\n" + payload)
+        temp.replace(path)
+        temp = None
+    except OSError:
+        pass                        # a read-only run collection still works
+    finally:
+        if temp is not None:
+            try:
+                temp.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+
+def owned_headers(owner=None, *, indexed=False):
+    """Only status consults the index. Detailed inventory always reads the source."""
     headers = {}
     root = WS / "test-runs"
-    if root.is_dir():
-        with os.scandir(root) as entries:
-            paths = sorted(Path(entry.path) for entry in entries if entry.is_dir(follow_symlinks=False))
-        for path in paths:
+    if not root.is_dir():
+        return headers
+    index = root / ".partitur-run-headers-v1"
+    old = read_header_index(index) if indexed else None
+    current = {}
+    with os.scandir(root) as entries:
+        paths = sorted(Path(entry.path) for entry in entries if entry.is_dir(follow_symlinks=False))
+    for path in paths:
+        if indexed:
+            try:
+                info = (path / "run.md").stat()
+            except OSError as error:
+                if error.errno in (errno.ENOENT, errno.ENOTDIR, errno.ELOOP, errno.EBADF):
+                    continue
+                raise
+            if not stat.S_ISREG(info.st_mode):
+                continue
+            key = [info.st_mtime_ns, info.st_ctime_ns, info.st_size, info.st_ino]
+            cached = old.get(path.name) if old else None
+            if cached and cached[0] == key:
+                header = cached[1]
+            else:
+                header = run_header(path)
+            current[path.name] = [key, header]
+        else:
             header = run_header(path)
-            by = (header or {}).get("by")
-            if by and by not in ("unknown", "-") and (owner is None or owner == by):
-                headers[path] = header
+        by = (header or {}).get("by")
+        if by and by not in ("unknown", "-") and (owner is None or owner == by):
+            headers[path] = header
+    if indexed and current != old:
+        write_header_index(index, current)
     return headers
 
 
@@ -765,7 +825,7 @@ def cleanup_by_holder(ptt=None):
                                "-F", "-e", "Z-", "HEAD", "--", errors="replace")
         logs = [readers.submit(git_quiet, repo, "log", "--no-notes", "--no-decorate",
                                "--format=%B", ref, errors="replace") for _, repo, ref in refs]
-        headers = readers.submit(owned_headers)
+        headers = readers.submit(owned_headers, indexed=True)
         heads.load_requests()
         runs = headers.result()
         cited = set()
