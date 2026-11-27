@@ -2040,6 +2040,36 @@ def note_recipient(path):
     return normalize(m.group(1)) if m else to
 
 
+def check_commit_widths(name, repo, base, head):
+    for field, value in (("base", base), ("head", head)):
+        need(re.fullmatch(r"(?:[a-fA-F0-9]{40}|[a-fA-F0-9]{64})", value),
+             f"{name}: {field} must name a full commit SHA")
+    checkout = repo_checkouts().get(repo)
+    need(checkout, f"{name}: unknown repo {repo!r} in pr/repos")
+    commits = f"{base}^{{commit}}..{head}^{{commit}}"
+    result = subprocess.run(
+        ["git", "-C", str(REC.parent / checkout), "log", "--no-patch", "--no-show-signature",
+         "--encoding=UTF-8", "-z", "--format=%h%x0a%B", commits, "--"], capture_output=True)
+    if result.returncode:
+        die(f"{name}: cannot check commits in {repo}: {result.stderr.decode(errors='replace').strip()}")
+    try:
+        log = result.stdout.decode("utf-8")
+    except UnicodeDecodeError:
+        die(f"{name}: a commit message in {repo} cannot be read as UTF-8")
+    errors = []
+    for entry in log.split("\0"):
+        if not entry:
+            continue
+        sha, _, message = entry.partition("\n")
+        for number, line in enumerate(message.split("\n"), 1):
+            limit = 72 if number == 1 else 100
+            if len(line) > limit:
+                errors.append(f"{sha} line {number}: {len(line)} characters (limit {limit})")
+    if errors:
+        die(f"{name}: commit message too wide in {base[:7]}..{head[:7]} "
+            "(subject limit 72, body limit 100)\n" + "\n".join(errors))
+
+
 def check_review_messages(directory, changes):
     """Check this write against the recorded round while holding the records lock."""
     recorded = {Path(f).name for f in git("ls-tree", "-r", "--name-only", "HEAD", "--",
@@ -2065,6 +2095,14 @@ def check_review_messages(directory, changes):
             continue
         fields, body = read(name)
         kind = name[5:-3]
+        if name == "0001-request.md" or (kind == "reply" and fields.get("head")):
+            base = request.get("base", "")
+            if kind == "reply":
+                for earlier in reversed(messages[:index + 1]):
+                    if earlier.endswith("-reply.md") and "base" in (reply := read(earlier)[0]):
+                        base = reply["base"]
+                        break
+            check_commit_widths(name, request.get("repo", ""), base, fields.get("head", ""))
         if not marked:
             need("response" not in (kind, fields.get("kind")),
                  f"{name}: reviews go directly to the user's decision; no response is recorded")

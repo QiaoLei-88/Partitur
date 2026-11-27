@@ -108,6 +108,23 @@ else:
         self.ptt("ready", number, "--as", by)
         return number
 
+    def request_pins(self):
+        """Register a real two-commit repository for request and reply fixtures."""
+        code = self.root / "code"
+        run("git", "init", "-q", "-b", "master", str(code))
+        run("git", "-C", code, "config", "user.name", "Test")
+        run("git", "-C", code, "config", "user.email", "test@example.org")
+        run("git", "-C", code, "commit", "--allow-empty", "-qm", "base")
+        base = run("git", "-C", code, "rev-parse", "HEAD").stdout.strip()
+        run("git", "-C", code, "checkout", "-qb", "topic")
+        run("git", "-C", code, "commit", "--allow-empty", "-qm", "topic")
+        head = run("git", "-C", code, "rev-parse", "HEAD").stdout.strip()
+        table = self.rec / "pr/repos"
+        table.parent.mkdir(exist_ok=True)
+        table.write_text("code code master\n")
+        self.ptt("record", "-m", "register code", str(table))
+        return f"repo: code\nbase: {base}\nhead: {head}"
+
     def test_role_conflicts_refused_and_generations(self):
         self.assertEqual(self.designer(), "designer-g1")
         self.assertIn("held by designer-g1", self.refused("take", "designer"))
@@ -228,7 +245,8 @@ else:
         self.assertIn("no session holds the integrator role", r.stderr)
         req = self.rec / "pr" / "open" / "000001-x"
         req.mkdir(parents=True)
-        (req / "0001-request.md").write_text("x\n")
+        pins = self.request_pins()
+        (req / "0001-request.md").write_text(f"---\n{pins}\n---\n")
         r = self.ptt("record", "-m", "submit", str(req))
         self.assertIn("request 000001-x waits", r.stderr)
         (req / "0002-review.md").write_text("x\n")
@@ -236,7 +254,7 @@ else:
         self.ptt("take", "integrator")
         req2 = self.rec / "pr" / "open" / "000002-y"
         req2.mkdir()
-        (req2 / "0001-request.md").write_text("x\n")
+        (req2 / "0001-request.md").write_text(f"---\n{pins}\n---\n")
         self.assertNotIn("note:", self.ptt("record", "-m", "submit", str(req2)).stderr)
         self.ptt("leave", "designer-g1")
         charter = self.rec / "tasks" / "open" / "T0000-design" / "charter.md"
@@ -248,7 +266,8 @@ else:
     def test_record_and_pr_move_accept_as(self):
         req = self.rec / "pr" / "open" / "000001-x"
         req.mkdir(parents=True)
-        (req / "0001-request.md").write_text("x\n")
+        pins = self.request_pins()
+        (req / "0001-request.md").write_text(f"---\n{pins}\n---\n")
         self.ptt("record", "-m", "pr 000001: submit", "--as", "track-T0001", str(req))
         run("git", "-C", str(self.rec), "config", "diff.renames", "false")
         moved = self.ptt("pr-move", "1", "merged", "-m", "pr 000001: merged", "--as", "integrator-1")
@@ -495,17 +514,74 @@ else:
         self.ptt("cancel", n, "--as", d, "--reason", "superseded")
         self.assertTrue(any((self.rec / "tasks" / "cancelled").iterdir()))
 
+    def test_request_and_reply_commit_message_width(self):
+        integrator = self.ptt("take", "integrator", session="I").stdout.strip()
+        self.request_pins()
+        code = self.root / "code"
+        base = run("git", "-C", code, "rev-parse", "master").stdout.strip()
+        directory = self.rec / "pr/open/000001-width"
+        directory.mkdir(parents=True)
+
+        def commit(message):
+            run("git", "-C", code, "commit", "--allow-empty", "--cleanup=verbatim", "-qm", message)
+            return run("git", "-C", code, "rev-parse", "HEAD").stdout.strip()
+
+        def write(name, fields):
+            path = directory / name
+            path.write_text(f"---\nkind: {name[5:-3]}\n{fields}\n---\n")
+            return ("record", "-m", name, str(path))
+
+        subject = "界" * 71 + "\t"
+        body = "x" * 99 + " "
+        good = commit(f"{subject}\n\n{body}\n")
+        bad_subject = commit(subject + "x")
+        bad_body = commit(f"subject\n\n{body}x\n{body}xx")
+        def short(sha):
+            return run("git", "-C", code, "rev-parse", "--short", sha).stdout.strip()
+
+        def check_refusal(args):
+            before = run("git", "-C", self.rec, "rev-parse", "HEAD").stdout
+            error = self.refused(*args)
+            self.assertIn(f"commit message too wide in {base[:7]}..{bad_body[:7]} ", error)
+            self.assertIn(f"{short(bad_subject)} line 1: 73 characters (limit 72)", error)
+            self.assertIn(f"{short(bad_body)} line 3: 101 characters (limit 100)", error)
+            self.assertIn(f"{short(bad_body)} line 4: 102 characters (limit 100)", error)
+            self.assertEqual(run("git", "-C", self.rec, "rev-parse", "HEAD").stdout, before)
+
+        def decision(number):
+            fields = f"author: user\nrecorded_by: {integrator}\ndecision: changes-requested"
+            self.ptt(*write(f"{number:04}-decision.md", fields), session="I")
+
+        request = f"repo: code\nbase: {base}\nhead: "
+        self.assertIn("base must name a full commit SHA",
+                      self.refused(*write("0001-request.md", f"repo: code\nhead: {good}")))
+        self.assertIn("cannot check commits in code",
+                      self.refused(*write("0001-request.md", request + "0" * 40)))
+        check_refusal(write("0001-request.md", request + bad_body))
+        self.ptt(*write("0001-request.md", request + good))
+        decision(2)
+        check_refusal(write("0003-reply.md", f"head: {bad_body}"))
+        self.ptt(*write("0003-reply.md", f"head: {good}"))
+        decision(4)
+        # A rebase puts the long messages on the base side of the range.
+        tip = commit("rebased topic")
+        self.ptt(*write("0005-reply.md", f"base: {bad_body}\nhead: {tip}"))
+        decision(6)
+        self.ptt(*write("0007-reply.md", f"head: {tip}"))
+
     def test_direct_decision_after_review(self):
         author = self.ptt("take", "designer", session="D").stdout.strip()
         integrator = self.ptt("take", "integrator", session="I").stdout.strip()
         directory = self.rec / "pr/open/000049-example"
         directory.mkdir(parents=True)
-        (self.rec / "pr/repos").write_text("code code master\n")
-        head = "a" * 40
+        pins = self.request_pins()
+        head = run("git", "-C", self.root / "code", "rev-parse", "HEAD").stdout.strip()
 
         def write(name, fields, body, session, error=None):
+            if name != "0001-request.md":
+                fields += f"\nhead: {head}"
             path = directory / name
-            path.write_text(f"---\nkind: {name[5:-3]}\nhead: {head}\n{fields}\n---\n\n{body}\n")
+            path.write_text(f"---\nkind: {name[5:-3]}\n{fields}\n---\n\n{body}\n")
             args = ("record", "-m", name, str(path))
             if error:
                 self.assertIn(error, self.refused(*args, session=session))
@@ -524,7 +600,7 @@ else:
         decision = f"author: user\nrecorded_by: {integrator}\ndecision: changes-requested"
         comments = "## Comments\nC1 (required): Add the release note.\nC2 (required): Rebase the branch."
         write("0001-request.md", requester + "\nreview_flow: response", "", "D", "omit review_flow")
-        write("0001-request.md", requester + "\nrepo: code", "", "D")
+        write("0001-request.md", requester + "\n" + pins, "", "D")
         write("0002-review.md", reviewer + "\nrecommendation: changes-requested", comments, "I")
         row = check_turn("waiting for decision", "waiting for decision", "user", None)
         self.assertEqual(row["detail"], dict(review="0002", recommendation="changes-requested",
@@ -568,8 +644,8 @@ else:
         integrator = self.ptt("take", "integrator", session="I").stdout.strip()
         directory = self.rec / "pr/open/000001-probe"
         directory.mkdir(parents=True)
-        (self.rec / "pr/repos").write_text("code code master\n")
-        head = "a" * 40
+        pins = self.request_pins()
+        head = run("git", "-C", self.root / "code", "rev-parse", "HEAD").stdout.strip()
 
         def message(name, fields, body="", writer="I", error=None):
             path = directory / name
@@ -593,7 +669,7 @@ else:
         fields = f"author: requester\nsession: {author}"
         response = fields + "\nreview: 0002\nstance: agree"
         decision = f"author: user\nrecorded_by: {integrator}\ndecision: changes-requested"
-        self.import_marked_request(directory, fields + f"\nrepo: code\nhead: {head}")
+        self.import_marked_request(directory, fields + "\n" + pins)
         message("0002-review.md", changes, "C1 (required): Check the bound.")
         self.assertIn("waiting for the author's response", step())
         self.status_row("PR 1", "waiting for the author's response", author, False)
@@ -632,8 +708,8 @@ else:
         author = self.ptt("take", "designer", session="D").stdout.strip()
         integrator = self.ptt("take", "integrator", session="I").stdout.strip()
         (self.rec / "pr").mkdir()
-        (self.rec / "pr/repos").write_text("code code master\n")
-        head = "b" * 40
+        pins = self.request_pins()
+        head = run("git", "-C", self.root / "code", "rev-parse", "HEAD").stdout.strip()
         request_fields = f"author: requester\nsession: {author}"
         decision = f"author: user\nrecorded_by: {integrator}\ndecision: changes-requested"
         condition = decision + "\ncondition: author-agrees\nreview: 0002\nresponse: none"
@@ -653,7 +729,7 @@ else:
                 else:
                     self.ptt(*args, session=session)
 
-            self.import_marked_request(directory, request_fields + f"\nrepo: code\nhead: {head}")
+            self.import_marked_request(directory, request_fields + "\n" + pins)
             record("0002-review.md", f"session: {integrator}\nrecommendation: changes-requested",
                    "I", "## Comments\nC1 (required): Add a note.\nC2 (required): Update the branch.")
             record("0003-decision.md", condition, "D", error="integrator")
@@ -978,7 +1054,8 @@ else:
     def test_stray_write_after_move_refused(self):
         req = self.rec / "pr" / "open" / "000001-x"
         req.mkdir(parents=True)
-        (req / "0001-request.md").write_text("x\n")
+        pins = self.request_pins()
+        (req / "0001-request.md").write_text(f"---\n{pins}\n---\n")
         self.ptt("record", "-m", "submit", str(req))
         merged = self.rec / "pr" / "merged" / "000001-x"
         self.assertIn("moved to pr/merged", self.ptt("pr-move", "1", "merged", "-m", "merged").stdout)
@@ -1372,7 +1449,7 @@ else:
             path = request / name
             path.write_text(f"---\nkind: {name[5:-3]}\n{fields}\n---\n")
             self.ptt("record", "-m", name, str(path), session=writer)
-        message("0001-request.md", f"author: requester\nsession: {worker}\ntask: {task}", sid)
+        message("0001-request.md", f"author: requester\nsession: {worker}\ntask: {task}\n{self.request_pins()}", sid)
         row = self.status_row(item, "waiting for review", integ, False)
         self.assertEqual(row["carry_command"], {"tool": "unknown", "text": None})
         self.assertIn("(unknown tool)", row["carry"])
@@ -1789,7 +1866,7 @@ else:
         self.ptt("record", "-m", "note", str(note), session="W")
         req = self.rec / "pr" / "open" / "000001-x"
         req.mkdir(parents=True)
-        (req / "0001-request.md").write_text(f"---\nkind: request\nsession: {w}\n---\n")
+        (req / "0001-request.md").write_text(f"---\nkind: request\nsession: {w}\n{self.request_pins()}\n---\n")
         self.ptt("record", "-m", "pr 000001: submit", str(req), session="W")
         out = self.ptt("inbox", session="D").stdout     # the holder bound to the session
         self.assertIn("read T0001 status.md: updated by its holder", out)
@@ -1827,6 +1904,7 @@ else:
         integ = self.ptt("take", "integrator", session=si).stdout.strip()
         for holder, sid in ((d, sd), (sub, ss)):
             self.ptt("inbox", holder, session=sid)
+        pins = self.request_pins()
         for number, task, requester, place, target in (
                 (1, child, worker, "merged", sub),
                 (2, top, tw, "merged", d),
@@ -1838,7 +1916,7 @@ else:
                 request.mkdir(parents=True)
                 task_line = f"task: {task}\n" if task else ""
                 (request / "0001-request.md").write_text(
-                    f"---\nkind: request\nsession: {requester}\n{task_line}---\n")
+                    f"---\nkind: request\nsession: {requester}\n{pins}\n{task_line}---\n")
                 self.ptt("record", "-m", "request", str(request))
                 (request / "0002-decision.md").write_text(
                     f"---\nkind: decision\nauthor: user\nrecorded_by: {integ}\ndecision: "
@@ -1877,12 +1955,14 @@ else:
         run("git", "-C", str(code), "checkout", "-q", "main")
         run("git", "-C", str(code), "merge", "--no-ff", "feature", "-m", "Merge feature (pr 000001)")
         merge = run("git", "-C", str(code), "rev-parse", "HEAD").stdout.strip()
+        base = run("git", "-C", code, "rev-parse", "feature^").stdout.strip()
+        head = run("git", "-C", code, "rev-parse", "feature").stdout.strip()
         for number, expected in ((1, merge), (2, "unknown")):
             request = self.rec / "pr" / "open" / f"{number:06d}-change"
             request.mkdir(parents=True)
             (self.rec / "pr" / "repos").write_text("code code main\n")
             (request / "0001-request.md").write_text(
-                f"---\nkind: request\nsession: {w}\ntask: {n}\nrepo: code\n---\n")
+                f"---\nkind: request\nsession: {w}\ntask: {n}\nrepo: code\nbase: {base}\nhead: {head}\n---\n")
             self.ptt("record", "-m", "request", str(self.rec / "pr"))
             self.ptt("inbox", d, session="D")
             self.ptt("pr-move", str(number), "merged", "-m", "move")
@@ -2512,7 +2592,7 @@ else:
         # A request nudges the integrator. Only the recorded decision nudges the requester.
         pr = self.rec / "pr" / "open" / "000001-probe"
         pr.mkdir(parents=True)
-        (pr / "0001-request.md").write_text(f"---\nkind: request\nsession: {w}\n---\n")
+        (pr / "0001-request.md").write_text(f"---\nkind: request\nsession: {w}\n{self.request_pins()}\n---\n")
         self.assertEqual(nudged(self.ptt("record", "-m", "pr", str(pr), session=sw)), [i])
         (pr / "0002-review.md").write_text(f"---\nkind: review\nsession: {i}\n---\n")
         self.assertEqual(nudged(self.ptt("record", "-m", "rv", str(pr / "0002-review.md"),

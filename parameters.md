@@ -61,6 +61,15 @@ Changing one of these means changing the tools or skills that use it.
 
 ## Review messages
 
+`ptt record` checks the commit messages in `base..head` of the request's
+`repo` on a new request and on each reply that pins a head. A reply may
+set a new base or inherit the most recent base from the request or a reply.
+In each message the first line may contain up to 72 Unicode code points
+and each following line up to 100. A tab, a wide character and a combining
+mark each count as one. The limits include trailing spaces, URLs and
+trailers. Each overlong line is reported by short SHA, line number
+(starting at 1), width and limit before anything is recorded.
+
 A review goes directly to the user in the integrator's session. The
 integrator quotes the user's decision, including the review and either all
 changes as reviewed or the selected comment IDs. The decision records each
