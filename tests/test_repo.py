@@ -412,8 +412,9 @@ class Repo(unittest.TestCase):
             commits separate: folding later is easier than splitting. Check
             the commits' content (`git log -p <main>..HEAD`), not only their
             files, and status, staged changes, and whitespace before
-            committing. No `Co-Authored-By` or other AI attribution in commit,
-            merge, or request texts.
+            committing. Each commit message gives its intent and effect,
+            which the diff cannot show. No `Co-Authored-By` or other AI
+            attribution in commit, merge, or request texts.
         """.split())
         self.assertEqual(rules.split("- Commits are atomic: ")[1].split(" ## ")[0],
                          expected.removeprefix("Commits are atomic: "))
@@ -433,10 +434,11 @@ class Repo(unittest.TestCase):
             introduced, or does it need something that lies in another commit?
             Is it minimal, or does it hold a change that stands on its own? For
             each pair of neighbouring commits ask whether they are one change.
-            Each message says what its commit changes. A history that breaks
-            atomicity gets a required comment naming the commits and the result
-            intended (fold with fixup/autosquash, or split); that means
-            recommending changes. Commits the review finds no reason to fold
+            Each message gives its commit's intent and effect (rules file). A
+            history that breaks atomicity gets a required comment naming the
+            commits and the result intended (fold with fixup/autosquash, or
+            split); that means recommending changes. Commits the review finds
+            no reason to fold
             stay separate. A claim that each commit builds and passes on its own
             needs a run of each commit.
         """.split())

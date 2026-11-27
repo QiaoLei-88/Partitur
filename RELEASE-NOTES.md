@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The rules block asks each commit message to give its intent and effect,
+  which the diff cannot show; a review can now require a missing reason.
 - `ptt`, `pr`, and `test-run` start faster: their code moved to
   `<records>/bin/lib/` and is compiled once into a bytecode cache outside
   the project, `~/.cache/partitur/bytecode/` (or under an absolute
