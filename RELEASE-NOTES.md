@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- `ptt`, `pr`, and `test-run` start faster: their code moved to
+  `<records>/bin/lib/` and is compiled once into a bytecode cache outside
+  the project, `~/.cache/partitur/bytecode/` (or under an absolute
+  `XDG_CACHE_HOME`), named by each source's hash. Command names, paths, and
+  output are unchanged; deleting the cache is safe.
 - Repeated status checks reuse unchanged run headers for cleanup counts.
 - For new requests the user decides directly in the integrator's session
   after review. A changes decision authorizes the author to implement and

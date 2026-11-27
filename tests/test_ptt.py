@@ -6,7 +6,6 @@ Run: python3 -m unittest discover -s tests   (from the repository root)
 import json
 import os
 import re
-import runpy
 import shutil
 import signal
 import subprocess
@@ -18,6 +17,8 @@ from io import StringIO
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
+
+from support import copy_tools, load_tool
 
 HERE = Path(__file__).resolve().parent.parent
 
@@ -57,8 +58,7 @@ else:
         self.codex.chmod(0o755)
         self.rec = self.root / "workspace"
         (self.rec / "bin").mkdir(parents=True)
-        for name in ("ptt", "pr"):
-            shutil.copy(HERE / "project" / "bin" / name, self.rec / "bin" / name)
+        copy_tools(self.rec / "bin", "ptt", "pr")
         (self.rec / "tasks").mkdir()
         shutil.copy(HERE / "templates" / "charter.md", self.rec / "tasks" / "charter-template.md")
         root = self.rec / "tasks" / "open" / "T0000-design"
@@ -194,7 +194,7 @@ else:
         archived = self.rec / "tasks/done/T0001-finished"
         archived.mkdir(parents=True)
         (archived / "0001-close.md").write_text("---\nevent: close\n---\n")
-        tool = runpy.run_path(str(self.rec / "bin/ptt"))
+        tool = load_tool(self.rec / "bin", "ptt")
         read = Path.read_text
         paths = []
 
@@ -395,11 +395,12 @@ else:
         run("git", "-C", str(self.rec), "update-ref", "-d", "refs/heads/master")
         r = self.ptt("record", "-m", "first record", str(self.rec))
         head = run("git", "-C", str(self.rec), "rev-parse", "--short", "HEAD").stdout.strip()
-        self.assertEqual(r.stderr, f"recorded {head}: A bin/pr, A bin/ptt, A tasks/charter-template.md, "
-                         "A tasks/open/T0000-design/charter.md\n")
+        self.assertEqual(r.stderr, f"recorded {head}: A bin/lib/partitur_loader.py, "
+                         "A bin/lib/pr.py, A bin/lib/ptt.py, A bin/pr, A bin/ptt, "
+                         "A tasks/charter-template.md, A tasks/open/T0000-design/charter.md\n")
 
     def test_record_report_failure_keeps_committed_files(self):
-        ptt = runpy.run_path(str(self.rec / "bin" / "ptt"))
+        ptt = load_tool(self.rec / "bin", "ptt")
         git = ptt["git"]
         def fail_listing(*args, **kwargs):
             if args[0] == "diff-tree":
@@ -1418,7 +1419,7 @@ else:
         directory.rename(moved)
         git("add", "pr")
         git("commit", "-qm", "move and restore")
-        module = runpy.run_path(str(self.rec / "bin/ptt"))
+        module = load_tool(self.rec / "bin", "ptt")
         head = git("rev-parse", "HEAD")
         baselines = [first, second, third, head, second]
         actual = module["holder_diffs"](baselines)
@@ -1450,7 +1451,7 @@ else:
     def test_status_readers_share_the_same_record_during_a_cache_miss(self):
         from concurrent.futures import ThreadPoolExecutor
         from threading import Event
-        tool = runpy.run_path(str(self.rec / "bin/ptt"))
+        tool = load_tool(self.rec / "bin", "ptt")
         record = self.rec / "item.md"
         started, second_reader = Event(), Event()
         calls = []
@@ -1533,7 +1534,7 @@ else:
 
     def test_status_times_each_wait_from_its_record(self):
         def status(as_json):
-            cmd = runpy.run_path(str(self.rec / "bin/ptt"))["cmd_status"]
+            cmd = load_tool(self.rec / "bin", "ptt")["cmd_status"]
             output = StringIO()
             with patch("time.time", return_value=1578132000), redirect_stdout(output):
                 cmd(SimpleNamespace(json=as_json))  # 2020-01-04 10:00 UTC
@@ -2063,7 +2064,7 @@ else:
 
     def test_handover_ranges_match_git_with_multiple_bases_and_a_merge(self):
         # A side branch can be the marker's base even after records history moves.
-        module = runpy.run_path(str(self.rec / "bin/ptt"))
+        module = load_tool(self.rec / "bin", "ptt")
 
         def git(*args):
             return run("git", "-C", str(self.rec), *args).stdout.strip()
@@ -2344,7 +2345,7 @@ else:
         self.assertTrue(list((self.rec / "tasks" / "open" / "T0000-design").glob("*-resume.md")))
 
     def test_session_name_codes(self):
-        ptt = runpy.run_path(str(self.rec / "bin" / "ptt"))
+        ptt = load_tool(self.rec / "bin", "ptt")
         for word, code in (("Partitur", "prtr"), ("Fynamiq", "fnmq"), ("Wobbleggs", "wblg"),
                            ("iConverge", "icnv"), ("abc", "abc"), ("Ab-c", "abc"),
                            ("worker", "wrkr"), ("track", "trck"), ("design", "dsgn")):
@@ -2361,7 +2362,7 @@ else:
             ptt["project_code"]()
 
     def test_session_name_hash_windows(self):
-        windows = runpy.run_path(str(self.rec / "bin" / "ptt"))["hash_windows"]
+        windows = load_tool(self.rec / "bin", "ptt")["hash_windows"]
         v4 = windows("d28136ab-07f9-4957-bb62-fc56522ba145")
         self.assertEqual(v4[:8], ["2ba145", "22ba14", "522ba1", "6522ba", "56522b", "c56522",
                                   "fc5652", "22ba145"])

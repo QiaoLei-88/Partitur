@@ -4,8 +4,9 @@ each in a temporary directory.
 Run: python3 -m unittest discover -s tests   (from the repository root)
 """
 import json
-import runpy
 import hashlib
+import importlib.util
+import marshal
 import os
 import re
 import sys
@@ -16,8 +17,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
+from support import copy_tools, load_tool
+
 HERE = Path(__file__).resolve().parent.parent
-PROJECT_BIN = HERE / "project" / "bin"
 INSTALL = HERE / "bin" / "install"
 N_SKILLS = len([d for d in (HERE / "project" / "skills").iterdir() if d.is_dir()])
 
@@ -69,8 +71,7 @@ class Workspace(unittest.TestCase):
         self.root = Path(tempfile.mkdtemp())
         self.records = self.root / "records"
         (self.records / "bin").mkdir(parents=True)
-        for tool in ("pr", "test-run"):
-            shutil.copy(PROJECT_BIN / tool, self.records / "bin" / tool)
+        copy_tools(self.records / "bin", "pr", "test-run")
         self.pr = self.records / "pr"
         for state in ("open", "merged", "closed"):
             (self.pr / state).mkdir(parents=True)
@@ -278,7 +279,7 @@ class Workspace(unittest.TestCase):
 
     def records_with_ptt(self):
         """Make the records directory a ptt records repository."""
-        shutil.copy(PROJECT_BIN / "ptt", self.records / "bin" / "ptt")
+        copy_tools(self.records / "bin", "ptt")
         root = self.records / "tasks" / "open" / "T0000-design"
         root.mkdir(parents=True)
         shutil.copy(HERE / "templates" / "root-charter.md", root / "charter.md")
@@ -308,6 +309,84 @@ class Workspace(unittest.TestCase):
                   env=other).stdout.strip()
         self.assertIn("by: unknown\n", (Path(out) / "run.md").read_text())
 
+
+
+class BytecodeCache(unittest.TestCase):
+    """The tools' code is compiled once into XDG_CACHE_HOME/partitur/bytecode/,
+    keyed by its source, never into the records (project/bin/lib/partitur_loader.py)."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.bin = self.root / "records" / "bin"
+        copy_tools(self.bin, "pr")
+        self.cache = self.root / "cache"
+        self.env = dict(os.environ, XDG_CACHE_HOME=str(self.cache))
+        self.env.pop("PYTHONDONTWRITEBYTECODE", None)
+
+    def tearDown(self):
+        shutil.rmtree(self.root)
+
+    def pr_help(self, *python, env=None):
+        return run(sys.executable, *python, str(self.bin / "pr"), "--help",
+                   env=env or self.env).stdout
+
+    def cached(self):
+        directory = self.cache / "partitur" / "bytecode"
+        return sorted(p.name for p in directory.iterdir()) if directory.is_dir() else []
+
+    def test_cache_is_written_outside_the_records_and_reused(self):
+        first = self.pr_help()
+        self.assertIn("usage: pr", first)
+        files = self.cached()
+        self.assertEqual(len(files), 1)
+        self.assertRegex(files[0], rf"^pr-[0-9a-f]{{16}}\.{sys.implementation.cache_tag}\.pyc$")
+        self.assertEqual(self.pr_help(), first)
+        self.assertEqual(self.cached(), files)
+        # The second call ran the cached code, not the source.
+        path = self.cache / "partitur" / "bytecode" / files[0]
+        path.write_bytes(importlib.util.MAGIC_NUMBER
+                         + marshal.dumps(compile("print('from the cache')", "pr", "exec")))
+        self.assertEqual(self.pr_help(), "from the cache\n")
+        self.assertEqual(sorted(p.name for p in self.root.joinpath("records").rglob("*")),
+                         ["bin", "lib", "partitur_loader.py", "pr", "pr.py"])
+
+    def test_copies_of_the_same_code_share_one_file(self):
+        self.pr_help()
+        other = self.root / "other" / "bin"
+        copy_tools(other, "pr")
+        run(sys.executable, str(other / "pr"), "--help", env=self.env)
+        self.assertEqual(len(self.cached()), 1)
+        code = load_tool(other, "pr")["main"].__code__
+        self.assertEqual(code.co_filename, str(other / "lib" / "pr.py"))
+
+    def test_changed_code_gets_a_new_file(self):
+        self.pr_help()
+        code = self.bin / "lib" / "pr.py"
+        code.write_text(code.read_text().replace("Read-only helper", "Changed helper", 1))
+        self.assertIn("Changed helper", self.pr_help())
+        self.assertEqual(len(self.cached()), 2)
+
+    def test_damaged_cache_is_compiled_again(self):
+        first = self.pr_help()
+        (path,) = (self.cache / "partitur" / "bytecode").iterdir()
+        for damaged in (b"", b"not bytecode at all", path.read_bytes()[:40]):
+            path.write_bytes(damaged)
+            self.assertEqual(self.pr_help(), first)
+
+    def test_unwritable_cache_costs_only_the_compilation(self):
+        self.cache.write_text("a file, not a directory\n")
+        self.assertIn("usage: pr", self.pr_help())
+
+    def test_nothing_written_when_python_writes_no_bytecode(self):
+        self.pr_help("-B")
+        self.assertEqual(self.cached(), [])
+        self.pr_help(env=dict(self.env, PYTHONDONTWRITEBYTECODE="1"))
+        self.assertEqual(self.cached(), [])
+
+    def test_relative_cache_home_falls_back_to_home(self):
+        home = self.root / "home"
+        self.pr_help(env=dict(self.env, XDG_CACHE_HOME="relative", HOME=str(home)))
+        self.assertEqual(len(list((home / ".cache" / "partitur" / "bytecode").iterdir())), 1)
 
 
 class RunGc(unittest.TestCase):
@@ -490,7 +569,7 @@ class RunGc(unittest.TestCase):
         self.request("open", "000002", "working", head)
         self.make_run("open-run", "me", "working", head, files=["build/a"])
         self.make_run("foreign-run", "other", "feat", self.base, files=["build/a"])
-        tool = runpy.run_path(str(self.records / "bin/test-run"))
+        tool = load_tool(self.records / "bin", "test-run")
         with patch("os.scandir", wraps=os.scandir) as scan:
             runs = list(tool["owned_inventory"]("me"))
         record = next(r for r in runs if r.path == cited)
@@ -525,7 +604,7 @@ class RunGc(unittest.TestCase):
 
     def test_status_header_index_tracks_changes_and_recovers(self):
         first = self.make_run("first", "me", "topic", self.base)
-        source = runpy.run_path(str(self.records / "bin/test-run"))
+        source = load_tool(self.records / "bin", "test-run")
         headers = source["owned_headers"]
         with patch.dict(headers.__globals__, run_header=Mock(wraps=source["run_header"])):
             parse = headers.__globals__["run_header"]
@@ -592,7 +671,7 @@ class RunGc(unittest.TestCase):
         self.assertEqual(row["step"], "waits on the user's decision")
         self.assertEqual(row["detail"], {"holder": owner, "count": 2})
         self.assertIn(row["item"], status())
-        tool = runpy.run_path(str(self.records / "bin/test-run"))
+        tool = load_tool(self.records / "bin", "test-run")
         with patch("os.scandir", wraps=os.scandir) as scan:
             self.assertEqual(tool["cleanup_by_holder"](), {owner: 2, "designer-g1": 1})
         self.assertFalse(any(self.runs in Path(c.args[0]).parents for c in scan.call_args_list))
@@ -970,6 +1049,9 @@ class InstallProject(unittest.TestCase):
         self.assertNotIn("partitur-install-report", git(ws, "status", "--porcelain"))
         listing = run("python3", str(ws / "bin" / "pr"), "list").stdout
         self.assertIn("no open requests", listing)
+        self.assertEqual(sorted(p.name for p in (ws / "bin" / "lib").iterdir()),
+                         ["partitur_loader.py", "pr.py", "ptt.py", "test-run.py"])
+        self.assertEqual(list(self.root.rglob("__pycache__")), [])
 
     def test_one_tool_only(self):
         self.install(tool="codex")
@@ -2376,7 +2458,7 @@ class InstallProject(unittest.TestCase):
 
     def test_update_adds_codex_hook_to_previous_install(self):
         clone = self.partitur_clone()
-        ptt = clone / "project" / "bin" / "ptt"
+        ptt = clone / "project" / "bin" / "lib" / "ptt.py"
         current = ptt.read_text()
         ptt.write_text(current.replace("read_hook_session", "previous_hook_session"))
         self.commit_clone(clone, "before Codex hooks")
