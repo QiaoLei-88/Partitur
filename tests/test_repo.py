@@ -180,6 +180,13 @@ class Repo(unittest.TestCase):
                       "clear error; where it cannot be refused, report it to the "
                       "designer instead of inventing handling.", rules)
 
+    def test_rules_place_every_decision_on_a_request(self):
+        """T0042: the place of the user's decisions stands on its own, so it
+        covers a changes decision too, not only merging, closing, or moving."""
+        rules = " ".join((ROOT / "templates" / "rules.md").read_text().split())
+        self.assertIn("follows only the user's decision with AtE, recorded first. "
+                      "The user decides in the integrator's session.", rules)
+
     def test_merge_order_is_stated_amended_and_reviewed(self):
         """T0013: charter order reaches review without becoming a take dependency."""
         def text(*parts):
