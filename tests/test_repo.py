@@ -172,6 +172,14 @@ class Repo(unittest.TestCase):
         rules = " ".join((ROOT / "templates" / "rules.md").read_text().split())
         self.assertIn("Name a command for the user in your own tool's notation.", rules)
 
+    def test_rules_refuse_abnormal_rare_costly_inputs(self):
+        """T0042: refuse such an input instead of building handling for it."""
+        rules = " ".join((ROOT / "templates" / "rules.md").read_text().split())
+        self.assertIn("keep the smallest implementation meeting the agreed contract. "
+                      "Refuse an abnormal, rare input that is costly to handle, with a "
+                      "clear error; where it cannot be refused, report it to the "
+                      "designer instead of inventing handling.", rules)
+
     def test_merge_order_is_stated_amended_and_reviewed(self):
         """T0013: charter order reaches review without becoming a take dependency."""
         def text(*parts):
