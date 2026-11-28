@@ -2594,6 +2594,10 @@ def news(name, held, base, commits=None, items=None, diff=None):
                 if kind == "review" and request.get("review_flow") != "response":
                     continue
                 out.append(f"request {d[:6]}: new {kind} {f[:4]} ({sha(area, d, f)})")
+                # A request opened and merged since the last look has no move
+                # in the tree diff. Its unread merge decision is the receipt.
+                if items is not None and place == "merged" and fm.get("decision") == "merge":
+                    items.add((area, d, "0001-request.md"))
             elif held == ("role", "integrator") and writer != name and kind == "response":
                 info, _ = request_summary(place, msg.parent)
                 step = f", {info['step']}" if info["message"] == f else ""
@@ -2781,6 +2785,47 @@ def open_requests():
     return result
 
 
+def merged_task_requests(tasks, requests):
+    """Group merged request headers for held tasks with no open request."""
+    open_tasks = {r["task"] for _, r in requests}
+    eligible = {tid(i["number"]): [] for i in tasks
+                if i["holder"] and tid(i["number"]) not in open_tasks}
+    if eligible:
+        for _, directory in pr_tool()["requests"](REC / "pr", ("merged",)):
+            header = directory / "0001-request.md"
+            if header.is_file():
+                task = front_matter(header)[0].get("task")
+                if task in eligible:
+                    eligible[task].append(header)
+    return eligible
+
+
+def pending_done_merge(task, headers):
+    """Find the last recorded merge or done by commit order, even after reopen."""
+    done = next((e["path"] for e in reversed(events(task["dir"])) if e["kind"] == "done"), None)
+    paths = [*headers, done] if done else headers
+    # Stop at the first commit adding one of these records. A move into
+    # pr/merged adds its header there when rename detection is disabled.
+    record = git("--literal-pathspecs", "log", "-1", "--topo-order", "--no-renames",
+                 "--diff-filter=A", "--format=%s", "--name-only", "-z", "--",
+                 *(str(p.relative_to(REC)) for p in paths)).stdout
+    if not record:
+        return None
+    subject, names = record.rstrip("\0").split("\0\n", 1)
+    added = [REC / name for name in names.split("\0")]
+    if done in added:
+        return None
+    header = added[0]
+    number = header.parent.name[:6]
+    match = re.match(rf"pr {number}: merged as ([0-9a-f]{{4,64}})\b", subject)
+    if match:
+        commit = match[1]
+    else:
+        decision = pr_tool()["decision"](header.parent, fields=message_fields) or {}
+        commit = decision.get("merge_commit") or "unknown"
+    return header, commit
+
+
 def ready_event(changes, close_events):
     """First event of the current uninterrupted wait to be taken."""
     if not changes:
@@ -2847,6 +2892,7 @@ def waiting_rows(tasks, requests, directory_times=None):
                           report=(integrator, kind))
                 break
 
+    merged = merged_task_requests(tasks, requests)
     for i in tasks:
         number, holder, directory = i["number"], i["holder"], i["dir"].name
         tag = short_task(number)
@@ -2860,6 +2906,12 @@ def waiting_rows(tasks, requests, directory_times=None):
                       ready_event(i["ready_changes"], close_events))
         if not holder:
             continue
+        headers = merged.get(tid(number))
+        if headers and (pending := pending_done_merge(i, headers)):
+            header, commit = pending
+            request = header.parent.name
+            item = f"{tag} (PR {int(request[:6])} merged as {commit})"
+            yield row(item, "write the done report", holder, header, ("pr", request, header.name))
         for f in i["amended"]:
             detail = f"amended since your take: {f}; read it with `ptt show {tid(number)}`"
             yield row(f"{tag} amendment {int(f[:4])}", "awaiting adoption", holder, i["dir"] / f,

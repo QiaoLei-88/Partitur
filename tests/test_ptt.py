@@ -1436,6 +1436,83 @@ else:
         self.assertIn("0004-response.md", conversation)
         self.assertIn("Private objection.", conversation)
 
+    def test_status_waits_for_done_after_the_last_merge(self):
+        designer = self.designer()
+        integrator = self.ptt("take", "integrator", session="I").stdout.strip()
+        pins = self.request_pins()
+        marks = self.rec / ".git/ptt-inbox"
+        stamp = "2026-01-02T03:04:05Z"
+
+        def request(number, task, worker):
+            directory = self.rec / "pr/open" / f"{number:06d}-probe"
+            directory.mkdir(parents=True)
+            (directory / "0001-request.md").write_text(
+                f"---\nkind: request\nsession: {worker}\ntask: {task}\n{pins}\n---\n")
+            self.ptt("record", "-m", "request", str(directory))
+            return directory
+
+        def no_wait():
+            rows = json.loads(self.ptt("status", "--json").stdout)["rows"]
+            self.assertFalse([r for r in rows if r["step"] == "write the done report"])
+
+        def markers():
+            return {p.name: p.read_bytes() for p in marks.glob("*")}
+
+        for start, tool, key, command in ((1, "codex", "CODEX_THREAD_ID", "$ptt-inbox"),
+                                          (6, "claude", "CLAUDE_CODE_SESSION_ID", "/ptt-inbox")):
+            with self.subTest(tool=tool), patch.dict(os.environ, GIT_COMMITTER_DATE=stamp):
+                task = self.task(tool, designer, kind="worker")
+                env = dict(self.env(), **{key: tool + "-session"})
+                cli = ("python3", str(self.rec / "bin/ptt"))
+                worker = run(*cli, "take", task, env=env).stdout.strip()
+                request(start, task, worker)
+                self.ptt("pr-move", str(start), "closed", "-m", "withdrawn")
+                request(start + 1, "none", worker)
+                self.ptt("pr-move", str(start + 1), "merged", "-m", "taskless")
+                no_wait()
+
+                # The smaller request number merges last. All commit times tie.
+                last = start + 2
+                directory = request(last, task, worker)
+                request(last + 1, task, worker)
+                if tool == "codex":
+                    run(*cli, "inbox", env=env)  # this reader saw the open request
+                self.ptt("pr-move", str(last + 1), "merged", "-m", "earlier merge")
+                no_wait()
+                commit = "abc1234"
+                decision = directory / "0002-decision.md"
+                decision.write_text(f"---\nkind: decision\nauthor: user\nrecorded_by: {integrator}\ndecision: merge\n"
+                                    + (f"merge_commit: {commit}\n" if tool == "claude" else "")
+                                    + "---\n")
+                self.ptt("record", "-m", "decide", str(decision), session="I")
+                subject = f"pr {last:06d}: merged as {commit}" if tool == "codex" else "move"
+                self.ptt("pr-move", str(last), "merged", "-m", subject)
+                item = f"T{int(task[1:])} (PR {last} merged as {commit})"
+                before = markers()
+                row = self.status_row(item, "write the done report", worker, False)
+                self.assertEqual(row["since"], stamp)
+                self.assertEqual(row["carry_command"], dict(tool=tool, text=command))
+                self.assertEqual(before, markers())
+                run(*cli, "inbox", env=env)
+                before = markers()
+                row = self.status_row(item, "write the done report", worker, True)
+                self.assertIsNone(row["carry_command"])
+                self.assertIsNone(row["carry"])
+                self.assertEqual(before, markers())
+                run(*cli, "done", task, "--as", worker, env=env)
+                no_wait()
+                self.status_row(f"T{int(task[1:])} done report", f"{worker} reports done",
+                                designer, False)
+                self.ptt("reopen", task, "--as", designer, "--reason", "more work")
+                no_wait()  # the recorded done still follows that merge
+                request(last + 2, task, worker)
+                run(*cli, "inbox", env=env)
+                self.ptt("pr-move", str(last + 2), "merged", "-m", "imported merge")
+                self.status_row(f"T{int(task[1:])} (PR {last + 2} merged as unknown)",
+                                "write the done report", worker, False)
+                self.ptt("free", task, "--as", designer, "--force", "--reason", "end the hold")
+                no_wait()
+
     def test_status_tracks_the_review_and_each_actors_inbox(self):
         designer = self.designer()
         task = self.task("probe", designer)
