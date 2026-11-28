@@ -138,10 +138,10 @@ records commit adds `MMMM-merge.md` in that task directory. Its `request`,
 The move subject supplies the commit; an imported decision can supply
 `merge_commit`. If both lack it, the event records `unknown`. For the supervisor’s inbox notification, that move also records the result of the legacy local merge lookup in `notice_commit`. Reading the notification consults the task event. A legacy move without an event uses the recorded decision SHA if available, or `unknown`.
 `install --update` runs the locked `ptt seed-live` operation to backfill
-the last merge still awaiting a done report for each held task, including
-tasks with an open request. A seeded event has `seeded: yes`; its recording
-date is the update time. The Git directory's `ptt-seeded-task-merges`
-marker records completion. Repeating the operation preserves existing
+the last merge still awaiting a done report for each open task, including
+unheld tasks and tasks with an open request. A seeded event has `seeded: yes`; its recording
+date is the update time. The Git directory's `ptt-seeded-task-merges-v2`
+marker records completion even after a held-task-only upgrade. Repeating the operation preserves existing
 records; a missing completion marker retries the migration.
 
 A held task with a merged request and no open request has one

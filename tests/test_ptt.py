@@ -434,6 +434,28 @@ else:
         self.ptt("seed-live")
         self.assertFalse(pending.exists())
 
+    def test_upgrade_seeds_the_done_report_wait_before_a_task_is_taken(self):
+        designer = self.designer()
+        number = self.task("unheld", designer)
+        task = self.rec / "tasks/open" / f"{number}-unheld"
+        request = self.rec / "pr/merged/000001-probe"
+        request.mkdir(parents=True)
+        (request / "0001-request.md").write_text(
+            f"---\n{self.request_pins()}\ntask: {number}\n---\n")
+        run("git", "-C", self.rec, "add", str(request))
+        run("git", "-C", self.rec, "commit", "-qm", "pr 000001: merged as a1b2c3d")
+        (self.rec / ".git/ptt-seeded-task-merges").write_text("1\n")
+        self.ptt("seed-live")
+        event, = task.glob("*-merge.md")
+        self.assertIn("seeded: yes", event.read_text())
+        self.ptt("seed-live")
+        self.assertEqual(list(task.glob("*-merge.md")), [event])
+        holder = self.ptt("take", number).stdout.strip()
+        rows = json.loads(self.ptt("status", "--json").stdout)["rows"]
+        wait, = [row for row in rows if row["step"] == "write the done report"]
+        self.assertEqual((wait["item"], wait["actor"], wait["since"]),
+                         (f"T{int(number[1:])} (PR 1 merged as a1b2c3d)", holder, None))
+
     def test_task_merge_event_and_legacy_backfill(self):
         designer = self.designer()
         number = self.task("probe", designer)
@@ -462,7 +484,7 @@ else:
         self.assertIn("seeded: yes", event.read_text())
         baseline = event.read_bytes()
         head = run("git", "-C", self.rec, "rev-parse", "HEAD").stdout
-        (self.rec / ".git/ptt-seeded-task-merges").unlink()
+        (self.rec / ".git/ptt-seeded-task-merges-v2").unlink()
         self.ptt("seed-live")
         self.assertEqual(head, run("git", "-C", self.rec, "rev-parse", "HEAD").stdout)
 

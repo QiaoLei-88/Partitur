@@ -3230,11 +3230,9 @@ def open_requests():
     return result
 
 
-def merged_task_requests(tasks, requests):
-    """Group merged request headers for held tasks with no open request."""
-    open_tasks = {r["task"] for _, r in requests}
-    eligible = {tid(i["number"]): [] for i in tasks
-                if i["holder"] and tid(i["number"]) not in open_tasks}
+def merged_task_requests(tasks):
+    """Group historical merge headers for the open tasks being upgraded."""
+    eligible = {tid(i["number"]): [] for i in tasks}
     if eligible:
         for _, directory in pr_tool()["requests"](REC / "pr", ("merged",)):
             header = directory / "0001-request.md"
@@ -3338,11 +3336,11 @@ def cmd_seed_live(a):
     seed_end_notices()
     seed_recorded_sessions()
     seed_pending_cleanup()
-    marker = git_dir() / "ptt-seeded-task-merges"
+    marker = git_dir() / "ptt-seeded-task-merges-v2"
     if marker.is_file():
         return
-    tasks = [i for i in infos() if i["holder"]]
-    merged = merged_task_requests(tasks, [])
+    tasks = infos()
+    merged = merged_task_requests(tasks)
     for task in tasks:
         headers = merged.get(tid(task["number"]), [])
         pending = pending_done_merge(task, headers) if headers else None
