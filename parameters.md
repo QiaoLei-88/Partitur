@@ -22,6 +22,9 @@ contain any.
 executable path or name, default `codex`. It accepts no shell syntax or
 extra arguments. Export it in the shell that starts Codex so the session
 inherits it, for example `export PTT_CODEX_COMMAND='/path/to/queue-compatible-codex'`.
+`PTT_CODEX_QUEUE_TIMEOUT` bounds the wait for that executable in seconds
+(default 10). It accepts a finite positive number, including fractions.
+An invalid setting takes the queue failure path and prints a manual carry line.
 See [nudges](flows/handoff.md#nudges-d18) for delivery,
 failures, and sandbox approvals.
 

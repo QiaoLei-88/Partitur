@@ -88,6 +88,7 @@ else:
             env.pop(key, None)
         # Synthetic UUIDs must never reach the user's real Codex installation.
         env["PTT_CODEX_COMMAND"] = (base or {}).get("PTT_CODEX_COMMAND", str(self.codex))
+        env["PTT_CODEX_QUEUE_TIMEOUT"] = "1"
         if session:
             env["PTT_SESSION_ID"] = session
         return env
@@ -3067,6 +3068,25 @@ else:
     def queue_calls(self):
         log = self.codex.parent / "calls.jsonl"
         return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+
+    def test_codex_queue_timeout_setting(self):
+        queue = load_tool(self.rec / "bin", "ptt")["queue_codex"]
+        key = "PTT_CODEX_QUEUE_TIMEOUT"
+        with patch.dict(os.environ), patch("subprocess.run") as command:
+            command.return_value.returncode = 0
+            os.environ.pop(key, None)
+            self.assertTrue(queue("target", "notice"))
+            self.assertEqual(command.call_args.kwargs["timeout"], 10)
+            os.environ[key] = "0.5"
+            self.assertTrue(queue("target", "notice"))
+            self.assertEqual(command.call_args.kwargs["timeout"], 0.5)
+            command.reset_mock()
+            for invalid in ("bad", "0", "-1", "nan", "inf"):
+                with self.subTest(invalid=invalid), patch("sys.stderr", new_callable=StringIO) as err:
+                    os.environ[key] = invalid
+                    self.assertFalse(queue("target", "notice"))
+                    self.assertIn("record kept", err.getvalue())
+            command.assert_not_called()
 
     def test_codex_queue_uses_uuid_configured_executable_and_default(self):
         sd = "00000000-0000-7000-8000-000000dddddd"
