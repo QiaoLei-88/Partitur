@@ -2738,21 +2738,6 @@ def tree_key(path):
         return ("notes", "", parts[2]), ""
 
 
-@record_cache
-def tree(rev):
-    """Records keyed independently of a task or request's current place."""
-    out = {}
-    entries = git("ls-tree", "-rz", rev, "--", "tasks", "pr", "roles", "handoff/notes",
-                  check=False).stdout.split("\0")
-    for line in filter(None, entries):
-        meta, path = line.split("\t", 1)
-        item = tree_key(path)
-        if item:
-            key, place = item
-            out[key] = (place, meta.split()[2])
-    return out
-
-
 def holder_diffs(bases, head=None):
     """Compare each distinct inbox baseline to HEAD in one Git invocation.
     diff-tree --stdin labels each comparison by its first commit. Use -R
@@ -3032,23 +3017,66 @@ def write_ending_journal(entries):
     write_status_marker(git_dir() / "ptt-ended.json", json.dumps(rows, sort_keys=True) + "\n")
 
 
-def record_ending(path, commit):
+def journal_entries():
     import json
+    journal = git_dir() / "ptt-ended.json"
+    return json.loads(journal.read_text()) if journal.is_file() else []
+
+
+def end_order(entry):
+    path = Path(entry["path"])
+    number = () if path.parts[0] == "roles" else key(TASK_DIR.fullmatch(path.parent.name)[1])
+    return number, path.name
+
+
+def save_end_notice(entry):
+    import json
+    if entry["line"]:
+        text = json.dumps(entry, sort_keys=True)
+        for group, value in (("ptt-ended-holder", entry["name"]),
+                             ("ptt-ended-session", entry["sessions"][-1])):
+            if value:
+                write_holder_or_task_marker(group, lookup_key(value), text)
+
+
+def seed_end_notices():
+    marker = git_dir() / "ptt-seeded-end-notices"
+    if marker.exists():
+        return
+    by_event = {(e["path"].parent.name, e["path"].name): e for e in ended_holds()}
+    if by_event:
+        # First additions in ancestry order distinguish later holds even when
+        # commit clocks tie or go backwards. Moving an immutable file is not a new end.
+        history = git("log", "--reverse", "--topo-order", "--format=%H", "--name-only",
+                      "--no-renames", "--diff-filter=A", "--", "tasks", "roles/integrator")
+        for line in history.stdout.splitlines():
+            if re.fullmatch(r"[a-f0-9]{40,64}", line):
+                commit = line
+            elif line.startswith(("tasks/", "roles/integrator/")):
+                path = Path(line)
+                event = by_event.pop((path.parent.name, path.name), None)
+                if event:
+                    save_end_notice(stored_end(event, commit))
+    write_status_marker(marker, "1\n")
+
+
+def record_ending(path, commit):
     directory = path.parent
     what = "the integrator role" if directory.parent == ROLES else directory.name.split("-", 1)[0]
     events_here = ended_holds(include_own=True, directories=[(what, directory)])
     current = next((e for e in reversed(events_here) if e["path"] == path), None)
     if current is None:  # cancellation before the first take
         return
-    journal = git_dir() / "ptt-ended.json"
-    entries = json.loads(journal.read_text()) if journal.exists() else []
+    entries = journal_entries()
     # When a task moves, its earlier end records move with it.
     if directory.parent.name in ("done", "cancelled"):
         for entry in entries:
             old = Path(entry["path"])
             if old.parent.name == directory.name:
                 entry["path"] = str((directory / old.name).relative_to(REC))
-    entries.append(stored_end(current, commit))
+    entry = stored_end(current, commit)
+    save_end_notice(entry)
+    entries.append(entry)
     write_ending_journal(entries)
 
 
@@ -3077,16 +3105,6 @@ def inbox_mark(name):
     return mark_file.read_text().strip() if mark_file.exists() else None
 
 
-def ended_note(end, mark):
-    """The notice that END's hold has ended, or None if the marker has it."""
-    commit = end["commit"]
-    if not commit or (mark and git("merge-base", "--is-ancestor", commit, mark,
-                                    check=False).returncode == 0):
-        return None
-    return (f"{end['line']} (records {commit[:7]}): {end['name']} holds nothing now; "
-            f"record nothing more as {end['name']}. This session may be cleared.")
-
-
 def unseen_ends(ends):
     """The paths of ENDS whose notice the holder's inbox has not yet reported,
     read without moving a marker. The inbox moves the marker to the records
@@ -3094,53 +3112,44 @@ def unseen_ends(ends):
     has its event file, in any place of its task (a later cancellation moves
     the file; event files never change). An uncommitted end and a holder's
     own leave (no notice) count as reported."""
-    head = tree("HEAD")
-    checks = []
+    checks = {}
     for e in ends:
+        if not e["line"]:
+            continue
         rel = e["path"].relative_to(REC)
-        key, place = tree_key(str(rel))
-        if e["line"] and head.get(key, (None,))[0] == place:
-            mark = inbox_mark(e["name"])
-            places = ([rel] + [rel.parents[2] / p / rel.parent.name / rel.name
-                               for p in PLACES if p != place]
-                      if rel.parts[0] == "tasks" else [rel])
-            checks.append((e["path"], [f"{mark}:{path}" for path in places] if mark else []))
-
-    def present(specs):
-        if not specs:
-            return set()
+        mark = inbox_mark(e["name"])
+        paths = [rel]
+        if rel.parts[0] == "tasks":
+            paths += [Path("tasks", place, rel.parent.name, rel.name) for place in PLACES
+                      if place != rel.parts[1]]
+        checks[e["path"]] = [f"{mark}:{path}" for path in paths] if mark else []
+    specs = list(dict.fromkeys(spec for values in checks.values() for spec in values))
+    present = set()
+    if specs:
         found = git("cat-file", "--batch-check=%(objecttype)",
                     input="".join(spec + "\n" for spec in specs)).stdout.splitlines()
-        return {spec for spec, line in zip(specs, found) if line == "blob"}
-
-    # The current place first; the others only for files not found there.
-    seen = present([specs[0] for _, specs in checks if specs])
-    rest = [(path, specs[1:]) for path, specs in checks if not (specs and specs[0] in seen)]
-    seen |= present([spec for _, specs in rest for spec in specs])
-    return {path for path, specs in rest if not seen.intersection(specs)}
+        present = {spec for spec, value in zip(specs, found) if value == "blob"}
+    return {path for path, values in checks.items() if not present.intersection(values)}
 
 
 def inbox_ended(name, quiet):
     """For a NAME that holds nothing, or the session last bound to a hold
     that ended: say once that it ended, and move the marker."""
+    import json
     sid = session_id()
-    ends = [e for e in ended_holds()
-            if (e["name"] == name if name else sid and e["sessions"][-1] == sid)]
-    if not ends:
+    value = name or sid
+    if not value:
         return False
-    for e in ends:
-        e["commit"] = git("log", "-1", "--format=%H", "--",
-                          str(e["path"].relative_to(REC)), check=False).stdout.strip()
-    end = ends[0]
-    for e in ends[1:]:
-        # Commit ancestry orders ends even when timestamps tie or clocks go backwards.
-        if not end["commit"] or (e["commit"] and git(
-                "merge-base", "--is-ancestor", end["commit"], e["commit"],
-                check=False).returncode == 0):
-            end = e
+    group = "ptt-ended-holder" if name else "ptt-ended-session"
+    try:
+        end = json.loads((git_dir() / group / lookup_key(value)).read_text())
+    except FileNotFoundError:
+        return False
+    end["path"] = REC / end["path"]
     mark_file = inbox_mark_file(end["name"])
-    line = ended_note(end, inbox_mark(end["name"]))
-    if line:
+    if unseen_ends([end]):
+        line = (f"{end['line']} (records {end['commit'][:7]}): {end['name']} holds nothing now; "
+                f"record nothing more as {end['name']}. This session may be cleared.")
         print(f"ptt inbox for {end['name']}: {line}" if quiet else line)
         if ended_rename(end):
             print(ended_rename(end))
@@ -3295,6 +3304,7 @@ def cmd_seed_live(a):
     seed_inbox_bases()
     seed_ready_waits()
     seed_endings()
+    seed_end_notices()
     seed_recorded_sessions()
     seed_pending_cleanup()
     marker = git_dir() / "ptt-seeded-task-merges"
@@ -3552,12 +3562,10 @@ def records_status():
     if not integ:
         takeable.append(take_offer("integrator", role_name("integrator", generation + 1), "any"))
     ended = []
-    for e in ended_holds(include_own=True):
-        day = e["date"]
-        if day and day.endswith("Z"):
-            day = datetime.fromisoformat(day[:-1] + "+00:00").astimezone().date().isoformat()
-        if day and 0 <= (date.today() - date.fromisoformat(day)).days < 7:
-            ended.append((e, dict(holder=e["name"], end=e["end"], date=day,
+    for e in sorted(journal_entries(), key=end_order):
+        if recent_end(e):
+            e["path"] = REC / e["path"]
+            ended.append((e, dict(holder=e["name"], end=e["end"], date=end_day(e["date"]),
                                   session_name=e["session_name"],
                                   ended_session_name=e["ended_session_name"])))
     unseen = unseen_ends([e for e, _ in ended])

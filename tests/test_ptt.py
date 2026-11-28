@@ -1799,13 +1799,23 @@ else:
         git("commit", "-qm", "move and restore")
         module = load_tool(self.rec / "bin", "ptt")
         head = git("rev-parse", "HEAD")
+
+        def snapshot(revision):
+            paths = [f"pr/{place}/{directory.name}/{request.name}" for place in ("open", "merged")]
+            entries = git("ls-tree", "-r", revision, "--", *paths).splitlines()
+            if not entries:
+                return None
+            self.assertEqual(len(entries), 1)
+            metadata, path = entries[0].split("\t", 1)
+            return Path(path).parts[1], metadata.split()[2]
+
         baselines = [first, second, third, head, second]
         actual = module["holder_diffs"](baselines)
         for base in baselines:
             before, after = actual[base]
             key = ("pr", directory.name, request.name)
-            old = module["tree"](base).get(key)
-            new = module["tree"](head)[key]
+            old = snapshot(base)
+            new = snapshot(head)
             if base == head:
                 self.assertEqual((before, after), ({}, {}))
             else:
@@ -2270,12 +2280,16 @@ else:
         ends = [e for e in data["ended"] if e["holder"] == worker]
         self.assertEqual([e["end"] for e in ends], ["freed", "cancelled"])
         self.assertEqual(ends[0]["session_name"], ends[1]["session_name"])
-        path, = (self.rec / "tasks/cancelled").glob("*/*-cancel.md")
+        n = self.task("older", designer)
+        older = self.ptt("take", n, session="older").stdout.strip()
+        self.ptt("free", n, "--as", designer, "--reason", "gone", "--force")
         old = date.today() - timedelta(days=7)
-        path.write_text(re.sub(r"(?m)^date: .+$", f"date: {old}", path.read_text()))
-        self.ptt("record", "-m", "date fixture", str(path))
-        self.assertEqual([e["end"] for e in json.loads(self.ptt("status", "--json").stdout)["ended"]],
-                         ["freed"])
+        self.ptt("cancel", n, "--as", designer, "--reason", "superseded",
+                 env=dict(os.environ, GIT_COMMITTER_DATE=f"{old}T12:00:00"))
+        data = json.loads(self.ptt("status", "--json").stdout)
+        self.assertEqual([e["end"] for e in data["ended"] if e["holder"] == older], ["freed"])
+        self.assertEqual([e["end"] for e in data["ended"] if e["holder"] == worker],
+                         ["freed", "cancelled"])
 
     def test_status_ended_entries_say_whether_the_end_was_seen(self):
         d = self.designer()
@@ -2476,6 +2490,21 @@ else:
         self.ptt("leave", i, session="I")               # its own leave: nothing to tell
         self.assertEqual(self.ptt("inbox", "--quiet", session="I").stdout, "")
         self.assertIn("this session holds nothing", self.ptt("inbox", session="X").stdout)
+
+    def test_inbox_recovers_old_end_once_after_upgrade(self):
+        designer = self.designer()
+        task = self.task("former", designer)
+        worker = self.ptt("take", task, session="old").stdout.strip()
+        self.ptt("free", task, "--as", designer, "--reason", "gone", "--force",
+                 env=dict(os.environ, GIT_COMMITTER_DATE="2010-01-01T00:00:00Z"))
+        self.assertEqual(json.loads(self.ptt("status", "--json").stdout)["ended"], [])
+        for group in ("ptt-ended-holder", "ptt-ended-session"):
+            for entry in (self.rec / ".git" / group).iterdir():
+                entry.unlink()
+        self.ptt("seed-live")
+        self.assertIn(worker, self.ptt("inbox", "--quiet", session="old").stdout)
+        self.assertEqual(self.ptt("inbox", "--quiet", session="old").stdout, "")
+        self.assertEqual(self.ptt("inbox", "--quiet", session="unrelated").stdout, "")
 
     def test_ended_names_reach_only_the_last_bound_session_once(self):
         (self.rec / "project-code").write_text("prtr\n")
