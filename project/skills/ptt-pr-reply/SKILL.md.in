@@ -56,7 +56,8 @@ file, review timing); a reply pins the new head and returns the request to
 1. Code changes go on the same branch: a change to an existing commit of
    the branch is folded into that commit, and only a new logical change is
    a new commit (rules file, atomic commits); the branch is checked as for
-   submitting (`ptt-pr-submit`, steps 1-2): committed and clean (`git -C <worktree>
+   submitting (the branch and ancestry checks in `ptt-pr-submit`, steps 1-2):
+   committed and clean (`git -C <worktree>
    status --porcelain` empty, `git diff --check <main> HEAD` clean), history
    atomic, and `git merge-base --is-ancestor <main> HEAD` succeeds; `<main>`
    is the request's repository's main branch in `<records>/pr/repos`.
@@ -65,6 +66,9 @@ file, review timing); a reply pins the new head and returns the request to
    later; after a rewrite give the new `base` if it changed, the old-to-new
    SHA map, and a `git range-diff <base>..<old head> <base>..<new head>`
    summary.
+   For the reply's head, apply this project's verification rules to what
+   changed since the cited run. Cite both that run and the run covering
+   the changes, with their tested commits.
 2. Write `MMMM-reply.md` at the next number. Cite the decision, state whether
    it was implemented as approved, and list only departures by comment ID.
    List `MMMM-*` again; if another file has your number and is already
@@ -99,7 +103,8 @@ For a rewrite, include the recovery tag, old-to-new SHA map, and range-diff
 summary from step 1.
 
 ## Verification
-What was re-run for the new head, with results.
+Cite the earlier run and its tested commit. State the changes since then,
+the new run, its tested commit and the results.
 
 ## Departures from the plan
 Comment IDs, actual departures and reasons, or "none".
