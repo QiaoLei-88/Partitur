@@ -2550,7 +2550,7 @@ else:
         request.parent.mkdir(parents=True)
         request.write_text(f"---\n{pins}\n---\n")
         observe("record", "-m", "submit", str(request), "--as", d)
-        observe("resume")  # removes the handover made stale by the record
+        observe("resume", changes_token=False)  # the preceding write already removed the handover
         observe("pr-move", "1", "closed", "-m", "withdraw")
         observe("nudges", "off")
         (self.rec / ".git/ptt.lock.d").mkdir()
@@ -2628,7 +2628,21 @@ else:
         self.ptt("leave", designer, session="D")
         successor = self.ptt("take", "designer", session="E").stdout.strip()
         self.assertEqual(status(), {successor: None, integrator: None})
-        self.assertTrue(marker.exists())
+        self.assertFalse(marker.exists())
+
+    def test_update_removes_only_stale_legacy_handovers(self):
+        designer = self.ptt("take", "designer", session="D").stdout.strip()
+        integrator = self.ptt("take", "integrator", session="I").stdout.strip()
+        self.ptt("handover", designer, session="D")
+        self.ptt("handover", integrator, session="I")
+        markers = self.rec / ".git/ptt-handover"
+        before = (markers / integrator).read_bytes()
+        run("git", "-C", self.rec, "commit", "--allow-empty", "-qm", f"legacy write by {designer}")
+        self.ptt("seed-live")
+        self.assertFalse((markers / designer).exists())
+        self.assertEqual((markers / integrator).read_bytes(), before)
+        self.ptt("seed-live")
+        self.assertEqual((markers / integrator).read_bytes(), before)
 
     def test_handover_ranges_match_git_with_multiple_bases_and_a_merge(self):
         # A side branch can be the marker's base even after records history moves.
@@ -2690,6 +2704,7 @@ else:
         status.parent.mkdir(exist_ok=True)
         status.write_text("still here\n")
         self.ptt("record", "-m", "integrator: status", str(status), session="A")
+        self.assertFalse((self.rec / ".git" / "ptt-handover" / i).exists())
         self.assertIn(f"(by {i})", run("git", "-C", str(self.rec), "log", "-1",
                                        "--format=%s").stdout)
         menu = self.ptt("resume", session="B").stdout

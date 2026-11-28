@@ -511,6 +511,7 @@ def record_activity(message, changes, stamp):
     # where the new holder is named in the subject before it is bound.
     holder = r"(?:designer-g\d+|integrator-\d+|(?:worker|track|design)-T\d+(?:\.\d+)*(?:-\d+)?)"
     for name in set(re.findall(r"by (" + holder + r")(?![A-Za-z0-9.-])", message)):
+        remove_handover(handover_dir() / name)
         write_holder_or_task_marker("ptt-holder-write", name, stamp)
     directories = set()
     for change in changes:
@@ -3022,6 +3023,10 @@ def seed_ready_waits():
 
 def cmd_seed_live(a):
     """Backfill live task facts once, under the same records lock as writers."""
+    migrated = git_dir() / "ptt-seeded-handovers"
+    if not migrated.exists():
+        handovers({name: sessions[-1] for name, _, sessions in holdings()}, clean=True)
+        write_status_marker(migrated, "1\n")
     seed_activity()
     seed_inbox_bases()
     seed_ready_waits()
@@ -3536,7 +3541,8 @@ def run_main():
     need(Path(own).resolve() == git_dir(), "ptt runs only in the primary checkout of the "
          "records repository, not in a linked worktree: all sessions must share one state")
     run = globals()["cmd_" + a.cmd.replace("-", "_")]
-    with lock() if a.cmd in MUTATING else nullcontext():
+    writing = a.cmd in MUTATING or (a.cmd == "handover" and not a.check)
+    with lock() if writing else nullcontext():
         clear_record_caches()
         check_format()
         if a.cmd in MUTATING:

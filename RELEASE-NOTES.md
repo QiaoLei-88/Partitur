@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- A holder’s next records write removes its handover immediately. Updating
+  a project checks existing handovers against their legacy history once.
+
 - Tasks record when they become ready, including when their last dependency
   closes. Changing an already-satisfied dependency preserves the wait.
 
