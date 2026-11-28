@@ -106,7 +106,10 @@ At the start of an integration session, read `<records>/handoff/integrator.md`.
    and record it in the review. The merge tree may differ from the tested
    tree, a cited run may be missing, or a specific doubt may remain.
    Run the narrowest checks that answer that
-   reason on the relevant tree. For each run use
+   reason on the relevant tree. For path-based verification, use the
+   project's `tests/select` if provided, following its instructions for
+   the compared trees. Otherwise follow the project's selection rule.
+   For each run use
    `<records>/bin/test-run new <tested checkout>`, with commands,
    environment, logs, outputs, exit status, and passed/failed/skipped counts
    in it; build and run outside the reviewed checkout (e.g. in the run

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Request skills use a project's `tests/select` for path-based checks
+  when the project provides one. Partitur contributors can run it after staging.
+
 - `pr list` counts decided requests awaiting cleanup. Use `pr gc` to
   check cooldowns and see which removal commands are available.
 

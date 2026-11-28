@@ -50,6 +50,8 @@ changes. If submitting needs more than the draft, stop and ask.
 2. `base` = `git rev-parse <main>`, `head` = `git rev-parse HEAD`, full
    SHAs. If `git merge-base --is-ancestor <main> HEAD` fails, update the
    branch first.
+   For each commit, use the project's `tests/select` for staged changes when
+   provided. Otherwise follow the project's own selection rule.
    At the resulting head, run the verification this project's rules require
    for a new request. Use an existing run if it covers those checks on the
    same tree. Cite the run ID and tested commit in the request.

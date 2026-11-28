@@ -23,7 +23,9 @@ skipped in practice, are as valuable as new rules.
 - `project/` and `templates/` serve every project: nothing project-specific
   belongs there. A new name or format a project could want to choose goes
   through `bin/install` and [parameters](parameters.md).
-- Run the tests before submitting: `python3 -m unittest discover -s tests`.
+- Before committing, run the tests selected by `tests/select` as described
+  in the [test map](tests/MAP.md). Before submitting, run the full suite
+  with `python3 -m unittest discover -s tests`.
   A change to a tool comes with a test.
 - One logical change per commit, with its tests and documentation.
 - Each request changing user-facing behavior adds an entry at the top of
