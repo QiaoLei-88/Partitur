@@ -52,7 +52,7 @@ Changing one of these means changing the tools or skills that use it.
 | Holder activity | `<records>/.git/ptt-holder-write/<holder name>` holds the Unix commit time of the last records write attributed to that holder. Missing means the holder's last write is unknown. |
 | Session name reservations | `<records>/.git/ptt-session-names/<SHA-256 of name>`: IDs that recorded that live or ended name. Missing means no known reservation for the name. |
 | Session tools | `<records>/.git/ptt-session-tools/<SHA-256 of session ID>`: recorded tool. Without the marker, a legacy UUID can identify its tool; otherwise the tool is unknown. |
-| Inbox take base | `<records>/.git/ptt-inbox-base/<holder name>`: commit of that holder’s take. An update seeds this separately from the last read receipt. Missing means the take base is unknown. | G17 |
+| Inbox take base | `<records>/.git/ptt-inbox-base/<holder name>`: commit of that holder’s take. An update seeds this separately from the last read receipt. Missing means the take base is unknown. If neither a valid receipt nor a take base exists, the inbox reports no known unread changes. | G17 |
 | Inbox markers | `<records>/.git/ptt-inbox/<holder name>`: the records commit a holder last looked at, moved only by its bound session (or a session without an ID); not committed | G17, G23 |
 | Holder names | `designer-g<N>` (holders of `T0000`), `integrator-<N>`, `<kind>-<task ID>` (`track-T0007.1`), then `-2`, `-3` for later holders | G2 |
 | Stale holder | no record for 7 days, listed for the supervisor | G6 |

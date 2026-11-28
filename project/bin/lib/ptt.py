@@ -2569,20 +2569,13 @@ def cmd_show(a):
             print(f"\n==> {p.name} <==\n{p.read_text()}", end="")
 
 
-@record_cache
-def commit_time(commit):
-    return int(git("log", "-1", "--format=%ct", commit).stdout.strip())
-
-
-def unseen(name, held, d):
-    """NAME's unseen items: those its inbox would show as new, since its inbox
-    mark (or its take), as `unseen N, oldest T` or `unseen none`."""
-    commits = []
-    lines = news(name, held, inbox_base(name, d), commits)
+def unseen(name, held, base, diff):
+    """Count this holder's unseen items and report the oldest commit time."""
+    times = []
+    lines = news(name, held, base, times=times, diff=diff)
     if not lines:
         return "unseen none"
-    oldest = min((commit_time(c) for c in commits if c),
-                 default=None)
+    oldest = min(times, default=None)
     return f"unseen {len(lines)}" + (f", oldest {ago(oldest)}" if oldest else "")
 
 
@@ -2595,9 +2588,12 @@ def cmd_nudges(a):
 def cmd_who(a):
     print(f"{'nudges':11} {'on' if nudges_on() else 'off'}")
 
+    head, marks = valid_marks(name for name, _, _ in holdings())
+    diffs = holder_diffs(set(marks.values()), head)
+
     def state(name, held, d):
         session = session_name_of(d)
-        return (f"  session {session}" if session else "") + "  " + unseen(name, held, d)
+        return (f"  session {session}" if session else "") + "  " + unseen(name, held, marks.get(name), diffs.get(marks.get(name)))
     holder = role_state("integrator")[0]
     print(f"{'integrator':11} {holder or '(free)'}"
           + (state(holder, ("role", "integrator"), ROLES / "integrator") if holder else ""))
@@ -2677,7 +2673,7 @@ def tree(rev):
     return out
 
 
-def holder_diffs(bases):
+def holder_diffs(bases, head=None):
     """Compare each distinct inbox baseline to HEAD in one Git invocation.
     diff-tree --stdin labels each comparison by its first commit. Use -R
     so the old and new blobs describe base -> HEAD, including reverted edits.
@@ -2685,7 +2681,7 @@ def holder_diffs(bases):
     """
     if not bases:
         return {}
-    head = head_commit()
+    head = head or head_commit()
     pairs = {base for base in bases if base and base != head}
     results = {base: ({}, {}) for base in bases}
     if not pairs:
@@ -2739,31 +2735,22 @@ def unaddressed(f):
 def valid_marks(names):
     """Resolve all recorded marks together; a missing commit falls back to the take."""
     marks = {}
+    takes = {}
     for name in names:
-        mark = git_dir() / "ptt-inbox" / name
-        if mark.is_file():
-            value = mark.read_text().strip()
-            if value and "\n" not in value:
-                marks[name] = value
-    if not marks:
-        return {}
-    revisions = dict.fromkeys(marks.values())
+        for group, values in (("ptt-inbox", marks), ("ptt-inbox-base", takes)):
+            path = git_dir() / group / name
+            if path.is_file():
+                value = path.read_text().strip()
+                if value and "\n" not in value:
+                    values[name] = value
+    revisions = dict.fromkeys(["HEAD", *marks.values(), *takes.values()])
     result = git("cat-file", "--batch-check=%(objectname) %(objecttype)",
                  input="".join(f"{value}^{{commit}}\n" for value in revisions))
     resolved = {rev: line.split()[0] for rev, line in zip(revisions, result.stdout.splitlines())
                 if line.endswith(" commit")}
-    return {name: resolved[rev] for name, rev in marks.items() if rev in resolved}
-
-
-def inbox_base(name, d, marks=None):
-    """The records commit NAME last looked at, or else its take."""
-    if marks is None:
-        marks = valid_marks([name])
-    if name in marks:
-        return marks[name]
-    takes = [e for e in events(d) if e["kind"] == "take"]
-    rel = str(takes[-1]["path"].relative_to(REC)) if takes else "."
-    return git("log", "-1", "--format=%H", "--", rel, check=False).stdout.strip() or None
+    bases = {name: resolved[rev] for name, rev in takes.items() if rev in resolved}
+    bases.update({name: resolved[rev] for name, rev in marks.items() if rev in resolved})
+    return resolved.get("HEAD"), bases
 
 
 @record_cache
@@ -2807,29 +2794,33 @@ def request_merge(d):
 
 @record_cache
 def change_commit(base, path):
-    return git("--literal-pathspecs", "log", "-1", "--format=%h", f"{base}..HEAD",
-               "--", path, check=False).stdout.strip()
+    fields = git("--literal-pathspecs", "log", "-1", "--format=%h %ct", f"{base}..HEAD",
+                 "--", path, check=False).stdout.split()
+    return (fields[0], int(fields[1])) if fields else ("", None)
 
 
-def news(name, held, base, commits=None, items=None, diff=None):
-    """Lines for what changed since `base` that concerns NAME; the commit of
-    each line is appended to `commits`, if given."""
+def news(name, held, base, times=None, items=None, diff=None):
+    """Lines concerning NAME since base, optionally collecting times or item keys."""
     if not base:
         return []
-    old, new = diff if diff is not None else (tree(base), tree("HEAD"))
+    if diff is None:
+        if base.endswith("^"):  # the parent of a write being announced
+            base = git("rev-parse", base).stdout.strip()
+        diff = holder_diffs({base})[base]
+    old, new = diff
     changed = {k: v for k, v in new.items() if old.get(k, (None, None))[1] != v[1]}
     moved = {k: v for k, v in new.items() if k in old and old[k][0] != v[0]}
 
     def sha(area, d, f):
         if items is not None:
             items.add((area, d, f))
-            if commits is None:   # status counts lines and keys; it never displays their SHA
+            if times is None:   # status counts lines and keys; it never displays their SHA
                 return ""
         place = new[(area, d, f)][0]
         path = f"{area}/{place}/{d}/{f}" if area != "notes" else f"handoff/notes/{f}"
-        commit = change_commit(base, path)
-        if commits is not None:
-            commits.append(commit)
+        commit, stamp = change_commit(base, path)
+        if times is not None and stamp is not None:
+            times.append(stamp)
         return commit
     out = []
     mine = held[1] if held[0] == "task" else None
@@ -3376,17 +3367,16 @@ def live_holders(tasks):
 def status_holders(tasks):
     holders, unread = [], {}
     live = list(live_holders(tasks))
-    marks = valid_marks(h["name"] for h, _, _ in live)
-    bases = {h["name"]: inbox_base(h["name"], d, marks) for h, _, d in live}
-    diffs = holder_diffs(set(bases.values()))
+    head, bases = valid_marks(h["name"] for h, _, _ in live) if live else (None, {})
+    diffs = holder_diffs(set(bases.values()), head)
     for identity, held, d in live:
         name = identity["name"]
         items = set()
         identity["tool"] = session_tool(identity["session_id"])
         permitted = "any" if identity["role"] else held[1]["tool"]
         _, identity["resume"] = start_lines(f"ptt-resume {name}", name, permitted)
-        base = bases[name]
-        identity["unseen"] = len(news(name, held, base, items=items, diff=diffs[base]))
+        base = bases.get(name)
+        identity["unseen"] = len(news(name, held, base, items=items, diff=diffs.get(base)))
         holders.append(identity)
         unread[name] = items
     return holders, unread
@@ -3607,9 +3597,9 @@ def cmd_inbox(a):
         if not inbox_ended(name, a.quiet) and not a.quiet:
             print(f"{name} holds nothing")
         return
-    d = ROLES / held[1] if held[0] == "role" else held[1]["dir"]
-    head = head_commit()
-    new = news(name, held, inbox_base(name, d))
+    head, bases = valid_marks([name])
+    base = bases.get(name)
+    new = news(name, held, base, diff=holder_diffs({base}, head)[base])
     if a.quiet:
         if new:
             print(f"ptt inbox for {name} (new in the records since it last looked):")
