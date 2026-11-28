@@ -48,6 +48,16 @@ class Repo(unittest.TestCase):
         discovered = unittest.TestLoader().discover(str(tests))
         self.assertEqual(mapped, set(classes_in(discovered)))
 
+    def test_map_names_every_tool_module(self):
+        """Directory fallbacks must not hide a new tool with no test selection."""
+        rows = (ROOT / "tests/MAP.md").read_text().splitlines()
+        paths = {path for row in rows if row.startswith("|")
+                 for path in re.findall(r"`([^`]+)`", row.split("|")[1])}
+        tools = ROOT / "project/bin"
+        modules = [*tools.rglob("*.py"), *tools.iterdir(), *(ROOT / "bin").iterdir()]
+        expected = {p.relative_to(ROOT).as_posix() for p in modules if p.is_file()}
+        self.assertFalse(expected - paths, sorted(expected - paths))
+
     def test_tests_ignore_a_calling_gits_repository(self):
         # git rebase --exec and hooks export GIT_DIR; the tests' own git
         # commands must still reach only their temporary repositories

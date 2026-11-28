@@ -3,20 +3,27 @@
 ## At each commit
 
 Start with the first row. For each changed path, add the tests from its
-most specific row. Run the union once. An unlisted path calls for the
-whole suite. Paths are relative to the checkout.
+first matching row. A trailing slash matches a directory and its contents,
+and a wildcard matches within one directory. Paths are checkout-relative.
+An unlisted path calls for the whole suite. Run the union once.
 
 | Changed path | Tests |
 | --- | --- |
 | Any change | `test_repo.Repo` |
-| `project/bin/ptt`, `project/bin/lib/ptt.py` | `test_ptt.Ptt`, `test_ptt.Holding`, `test_ptt.Tasks`, `test_ptt.Requests`, `test_ptt.Record`, `test_ptt.Reading`, `test_ptt.Seed`, `test_tools.RunGc`, `test_tools.Workspace` |
-| `project/bin/pr`, `project/bin/lib/pr.py` | `test_ptt.Ptt`, `test_ptt.Holding`, `test_ptt.Tasks`, `test_ptt.Requests`, `test_ptt.Record`, `test_ptt.Reading`, `test_ptt.Seed`, `test_tools.Workspace`, `test_tools.RunGc`, `test_tools.BytecodeCache` |
+| `project/bin/ptt`, `project/bin/lib/ptt.py`, `project/bin/lib/ptt_core.py` | `test_ptt.Ptt`, `test_ptt.Holding`, `test_ptt.Tasks`, `test_ptt.Requests`, `test_ptt.Record`, `test_ptt.Reading`, `test_ptt.Seed`, `test_tools.RunGc`, `test_tools.Workspace`, `test_tools.InstalledTools` |
+| `project/bin/lib/ptt_holding.py` | `test_ptt.Holding`, `test_ptt.Ptt`, `test_tools.InstalledTools` |
+| `project/bin/lib/ptt_tasks.py` | `test_ptt.Tasks`, `test_ptt.Ptt`, `test_tools.RunGc` |
+| `project/bin/lib/ptt_requests.py` | `test_ptt.Requests`, `test_ptt.Ptt` |
+| `project/bin/lib/ptt_record.py` | `test_ptt.Record`, `test_ptt.Ptt` |
+| `project/bin/lib/ptt_reading.py` | `test_ptt.Reading`, `test_ptt.Ptt`, `test_tools.RunGc`, `test_tools.InstalledTools` |
+| `project/bin/lib/ptt_seed.py` | `test_ptt.Seed`, `test_ptt.Ptt` |
+| `project/bin/pr`, `project/bin/lib/pr.py` | `test_ptt.Ptt`, `test_ptt.Holding`, `test_ptt.Tasks`, `test_ptt.Requests`, `test_ptt.Record`, `test_ptt.Reading`, `test_ptt.Seed`, `test_tools.Workspace`, `test_tools.RunGc`, `test_tools.BytecodeCache`, `test_tools.InstalledTools` |
 | `project/bin/test-run`, `project/bin/lib/test-run.py` | `test_tools.RunGc`, `test_tools.Workspace` |
 | `project/bin/lib/partitur_loader.py`, `tests/support.py` | Whole suite |
 | `templates/` | `test_ptt.Ptt`, `test_ptt.Holding`, `test_ptt.Tasks`, `test_ptt.Requests`, `test_ptt.Record`, `test_ptt.Reading`, `test_ptt.Seed`, `test_tools.RunGc`, `test_tools.Workspace`, `test_tools.InstallProject`, `test_tools.InstalledTools`, `test_tools.InstallUser` |
-| `bin/install`, `bin/bootstrap`, `SKILL.md`, `RELEASE-NOTES.md`, other files under `project/` (including `project/skills/`) | `test_tools.InstallProject`, `test_tools.InstalledTools`, `test_tools.InstallUser` |
-| Other root `*.md`, `flows/`, `roles/`, `tests/MAP.md` | First row only |
-| `tests/test_*.py` | Changed test classes, or their module when changes are shared across classes |
+| `bin/install`, `bin/bootstrap`, `SKILL.md`, `RELEASE-NOTES.md`, `project/` | `test_tools.InstallProject`, `test_tools.InstalledTools`, `test_tools.InstallUser` |
+| `*.md`, `flows/`, `roles/`, `tests/MAP.md` | First row only |
+| `tests/test_*.py` | Changed test classes, or their module for shared changes |
 
 From the checkout root, pass the selected names to unittest with
 `PYTHONPATH=tests`. For example, a change to `project/bin/test-run` runs:
