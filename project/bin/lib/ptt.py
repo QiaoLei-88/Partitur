@@ -526,7 +526,7 @@ def record_activity(message, changes, stamp):
             (git_dir() / "ptt-task-write" / name).unlink(missing_ok=True)
 
 
-def record(message, add=(), remove=(), created=(), undo=None, prepare=None, activity=True):
+def record(message, add=(), remove=(), created=(), undo=None, prepare=None, activity=True, inbox_for=None):
     """Commit exactly `add` and `remove` (paths in the working tree, files or
     directories) as one commit, leaving everything else staged alone. The
     caller holds the lock. If staging or committing fails, `undo` runs, or
@@ -572,7 +572,9 @@ def record(message, add=(), remove=(), created=(), undo=None, prepare=None, acti
         raise
     STATUS_CHANGED = True
     clear_record_caches()
-    commit, stamp = git("show", "-s", "--format=%h %ct", "--no-notes", "HEAD").stdout.split()
+    full, commit, stamp = git("show", "-s", "--format=%H %h %ct", "--no-notes", "HEAD").stdout.split()
+    if inbox_for:
+        write_holder_or_task_marker("ptt-inbox-base", inbox_for, full)
     changes = git("diff-tree", "--root", "--no-commit-id", "--name-status", "-r", "-M",
                   commit).stdout.splitlines()
     if activity:
@@ -757,7 +759,8 @@ def add_event(d, kind, fields, body, message, also=(), *, activity=True):
     new_dir = [] if d.exists() else [d]
     d.mkdir(parents=True, exist_ok=True)
     path = write_event(d, kind, fields, body)
-    record(message, add=[path, *also], created=[path, *also, *new_dir], activity=activity)
+    record(message, add=[path, *also], created=[path, *also, *new_dir], activity=activity,
+           inbox_for=fields["by"] if kind == "take" else None)
     return path
 
 
@@ -2965,9 +2968,25 @@ def seed_activity():
     write_status_marker(marker, "1\n")
 
 
+def seed_inbox_bases():
+    marker = git_dir() / "ptt-seeded-inbox-bases"
+    if marker.exists():
+        return
+    for name, directory, _ in holdings():
+        if (git_dir() / "ptt-inbox-base" / name).is_file():
+            continue
+        # A receipt is separate: its absence must still resolve to the take.
+        take = next(e for e in reversed(events(directory)) if e["kind"] == "take")
+        commit = git("log", "-1", "--format=%H", "--", str(take["path"].relative_to(REC))).stdout.strip()
+        if commit:
+            write_holder_or_task_marker("ptt-inbox-base", name, commit)
+    write_status_marker(marker, "1\n")
+
+
 def cmd_seed_live(a):
     """Backfill live task facts once, under the same records lock as writers."""
     seed_activity()
+    seed_inbox_bases()
     marker = git_dir() / "ptt-seeded-task-merges"
     if marker.is_file():
         return

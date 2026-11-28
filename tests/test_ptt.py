@@ -379,6 +379,25 @@ else:
         self.assertIn("pr/merged/000002-probe/0001-request.md", changed)
         self.assertEqual(event.read_bytes(), baseline)
 
+    def test_seed_preserves_take_base_and_unread_amendment(self):
+        designer = self.designer()
+        task = self.task("backfill", designer)
+        holder = self.ptt("take", task, session="W").stdout.strip()
+        base = self.rec / ".git/ptt-inbox-base" / holder
+        receipt = self.rec / ".git/ptt-inbox" / holder
+        taken = run("git", "-C", self.rec, "rev-parse", "HEAD").stdout
+        self.assertEqual(base.read_text(), taken)
+        base.unlink()
+        self.ptt("amend", task, "--as", designer, "--text", "unread")
+        self.ptt("seed-live")
+        self.assertFalse(receipt.exists())
+        self.assertEqual(base.read_text(), taken)
+        self.assertIn("amended since your take", self.ptt("inbox", session="W").stdout)
+        accepted = receipt.read_bytes()
+        self.ptt("seed-live")
+        self.assertEqual(base.read_text(), taken)
+        self.assertEqual(receipt.read_bytes(), accepted)
+
     def test_holder_sees_amendments_since_its_take(self):
         d = self.designer()
         n = self.task("probe", d)

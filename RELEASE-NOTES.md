@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Taking a task or role saves its inbox starting commit. Updates backfill
+  that commit without marking any unread items as seen.
+
 - Records writes keep separate timestamps for changes in open tasks and
   for the holders who made them. An update preserves old inactivity
   dates when it initializes these timestamps.
