@@ -50,6 +50,9 @@ changes. If submitting needs more than the draft, stop and ask.
 2. `base` = `git rev-parse <main>`, `head` = `git rev-parse HEAD`, full
    SHAs. If `git merge-base --is-ancestor <main> HEAD` fails, update the
    branch first.
+   At the resulting head, run the verification this project's rules require
+   for a new request. Use an existing run if it covers those checks on the
+   same tree. Cite the run ID and tested commit in the request.
 3. Number: one more than the highest six-digit `NNNNNN` in `pr/open`,
    `pr/merged`, `pr/closed`. `mkdir <records>/pr/open/NNNNNN-<short-name>`
    (e.g. `000001-docs-terminology`) without `-p`; if it exists, allocate

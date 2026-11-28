@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Each project's designer should state in its rules what verification
+  runs at a new request's head. The submit skill uses that rule and cites
+  the run.
+
 - Status readers can discover a change token through `ptt status --json`
   (`status_token_path`) and read one small file to decide when to refresh.
   See “Project status” in `parameters.md` for the read order and heartbeat.
