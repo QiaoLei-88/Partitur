@@ -830,13 +830,23 @@ def announce_nudges(commit):
 
 
 @record_cache
-def events(d):
+def event_paths(d):
+    if not d.is_dir():
+        return []
+    return sorted(p for p in d.iterdir() if EVENT.fullmatch(p.name))
+
+
+@record_cache
+def events(d, current_hold=False):
+    paths = event_paths(d)
+    if current_hold:
+        start = next((i for i in reversed(range(len(paths))) if paths[i].name.endswith("-take.md")), 0)
+        paths = paths[start:]
     out = []
-    for p in sorted(d.iterdir()) if d.is_dir() else []:
-        m = EVENT.match(p.name)
-        if m:
-            fm, body = front_matter(p)
-            out.append(dict(fm, n=int(m.group(1)), kind=m.group(2), body=body, path=p))
+    for path in paths:
+        match = EVENT.fullmatch(path.name)
+        fm, body = front_matter(path)
+        out.append(dict(fm, n=int(match[1]), kind=match[2], body=body, path=path))
     return out
 
 
@@ -859,8 +869,8 @@ def record_time():
 
 def write_event(d, kind, fields, body=""):
     """Create an event under the records lock. The caller commits its path."""
-    evs = events(d)
-    n = (evs[-1]["n"] if evs else 0) + 1
+    paths = event_paths(d)
+    n = int(paths[-1].name[:4]) + 1 if paths else 1
     path = d / f"{n:04d}-{kind}.md"
     fields = dict(fields, event=kind, date=record_time())
     if fields.get("ready_since") is True:
@@ -895,10 +905,12 @@ def add_event(d, kind, fields, body, message, also=(), *, activity=True):
 # --- roles ------------------------------------------------------------------
 
 def role_info(role):
-    holder, gen, sessions = None, 0, []
-    for e in events(ROLES / role):
+    directory = ROLES / role
+    gen = sum(p.name.endswith("-take.md") for p in event_paths(directory))
+    holder, sessions = None, []
+    for e in events(directory, current_hold=True):
         if e["kind"] == "take":
-            holder, gen, sessions = e["by"], gen + 1, [e.get("session_id")]
+            holder, sessions = e["by"], [e.get("session_id")]
         elif e["kind"] == "resume":
             sessions.append(e.get("session_id"))
         elif e["kind"] == "leave":
@@ -1199,7 +1211,7 @@ def name_reserved(name, sid):
 
 def end_session(d, suffix):
     """Fields recording the last bound session's ended name, under the write lock."""
-    bindings = [e for e in events(d) if e["kind"] in ("take", "resume")]
+    bindings = [e for e in events(d, current_hold=True) if e["kind"] in ("take", "resume")]
     if not bindings or not bindings[-1].get("session_name"):
         return {}
     bound = bindings[-1]
@@ -1232,7 +1244,7 @@ def new_session_name(holder, sid):
 def session_name_of(d):
     """The session name the current hold in `d` last recorded, or None."""
     name = None
-    for e in events(d):
+    for e in events(d, current_hold=True):
         if e["kind"] in ("take", "resume"):
             name = e.get("session_name")
         elif e["kind"] in ("leave", "close", "cancel"):
@@ -3287,7 +3299,7 @@ def waiting_rows(tasks, requests, directory_times=None):
         if step:
             yield row("integrator", step, "user")
         # Older or imported role records may have a pending report for the user.
-        for e in reversed(events(ROLES / "integrator")):
+        for e in reversed(events(ROLES / "integrator", current_hold=True)):
             if e["kind"] == "take":
                 break
             if e["kind"] in ("done", "leave-request"):
