@@ -419,6 +419,29 @@ else:
         self.assertEqual(base.read_text(), taken)
         self.assertEqual(receipt.read_bytes(), accepted)
 
+    def test_upgrade_preserves_taken_and_ended_session_names(self):
+        import hashlib
+        cli = (sys.executable, str(self.rec / "bin/ptt"))
+        env = self.env()
+        env["CODEX_THREAD_ID"] = "legacy-session"
+        run(*cli, "take", "integrator", env=env)
+        run(*cli, "leave", "integrator-1", env=env)
+        marks = self.rec / ".git"
+        directory = marks / "ptt-session-names"
+        take, = (self.rec / "roles/integrator").glob("*-take.md")
+        leave, = take.parent.glob("*-leave.md")
+        live_name = re.search(r"(?m)^session_name: (.+)$", take.read_text())[1]
+        old_name = re.search(r"(?m)^ended_session_name: (.+)$", leave.read_text())[1]
+        paths = [directory / hashlib.sha256(name.encode()).hexdigest() for name in (live_name, old_name)]
+        for path in paths:
+            self.assertEqual(json.loads(path.read_text()), ["legacy-session"])
+            path.unlink()
+        self.ptt("seed-live")
+        for path in paths:
+            self.assertEqual(json.loads(path.read_text()), ["legacy-session"])
+        tool = marks / "ptt-session-tools" / hashlib.sha256(b"legacy-session").hexdigest()
+        self.assertEqual(tool.read_text(), "codex\n")
+
     def test_holder_sees_amendments_since_its_take(self):
         d = self.designer()
         n = self.task("probe", d)

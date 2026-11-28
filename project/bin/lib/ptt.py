@@ -527,6 +527,53 @@ def record_activity(message, changes, stamp):
             (git_dir() / "ptt-task-write" / name).unlink(missing_ok=True)
 
 
+def lookup_key(value):
+    import hashlib
+    return hashlib.sha256(value.encode()).hexdigest()
+
+
+def save_session_fields(event):
+    import json
+    for field, id_field in (("session_name", "session_id"), ("ended_session_name", "ended_session_id")):
+        if not event.get(field):
+            continue
+        key = lookup_key(event[field])
+        path = git_dir() / "ptt-session-names" / key
+        owners = json.loads(path.read_text()) if path.is_file() else []
+        owner = event.get(id_field)
+        if owner not in owners:
+            owners.append(owner)
+            write_holder_or_task_marker("ptt-session-names", key, json.dumps(owners))
+    if event.get("session_tool") and event.get("session_id"):
+        write_holder_or_task_marker("ptt-session-tools", lookup_key(event["session_id"]), event["session_tool"])
+
+
+def index_recorded_sessions(changes):
+    for line in changes:
+        status, *paths = line.split("\t")
+        if status not in ("A", "M"):
+            continue
+        path = Path(paths[-1])
+        match = EVENT.fullmatch(path.name)
+        parts = path.parts
+        if not match or match[2] not in ("take", "resume", "leave", "close", "cancel"):
+            continue
+        if ((len(parts) == 4 and parts[0] == "tasks" and TASK_DIR.fullmatch(parts[2]))
+                or (len(parts) == 3 and parts[:2] == ("roles", "integrator"))):
+            save_session_fields(front_matter(REC / path)[0])
+
+
+def seed_recorded_sessions():
+    marker = git_dir() / "ptt-seeded-session-names"
+    if marker.exists():
+        return
+    dirs = [ROLES / "integrator", *(d for _, _, d in all_tasks())]
+    for directory in dirs:
+        for event in events(directory):
+            save_session_fields(event)
+    write_status_marker(marker, "1\n")
+
+
 def cleanup_receipts(changes):
     pending = git_dir() / "ptt-pending-cleanup"
     for line in changes:
@@ -633,6 +680,7 @@ def record(message, add=(), remove=(), created=(), undo=None, prepare=None, acti
         write_holder_or_task_marker("ptt-inbox-base", inbox_for, full)
     changes = git("diff-tree", "--root", "--no-commit-id", "--name-status", "-r", "-M",
                   commit).stdout.splitlines()
+    index_recorded_sessions(changes)
     cleanup_receipts(changes)
     if activity:
         record_activity(message, changes, stamp)
@@ -3149,6 +3197,7 @@ def cmd_seed_live(a):
     seed_inbox_bases()
     seed_ready_waits()
     seed_endings()
+    seed_recorded_sessions()
     seed_pending_cleanup()
     marker = git_dir() / "ptt-seeded-task-merges"
     if marker.is_file():

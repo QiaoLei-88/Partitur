@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Taking, resuming and ending a hold record its conversation name and
+  tool for direct lookup. Updating a project preserves earlier names.
+
 - Moving a decided request marks its cleanup as pending. The cleanup
   receipt clears that reminder when the approved work is complete,
   including when there was nothing left to remove.
