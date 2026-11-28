@@ -262,11 +262,16 @@ def parse_front_matter(text):
 
 @lru_cache(maxsize=None)
 def git_dir():
-    r = subprocess.run(["git", "-C", str(REC), "rev-parse", "--git-common-dir"],
+    r = subprocess.run(["git", "-C", str(REC), "rev-parse", "--absolute-git-dir",
+                        "--git-common-dir"],
                        capture_output=True, text=True)
     if r.returncode:
         die(f"{REC} is not a Git repository")
-    return (REC / r.stdout.strip()).resolve()
+    own, common = r.stdout.splitlines()
+    directory = (REC / common).resolve()
+    need(Path(own).resolve() == directory, "ptt runs only in the primary checkout of the "
+         "records repository, not in a linked worktree: all sessions must share one state")
+    return directory
 
 
 # The lock is a directory, `ptt.lock.d` in the records repository's Git
@@ -3705,10 +3710,7 @@ def run_main():
     if a.cmd in ("record", "pr-move") and a.as_:
         a.message += f" (by {a.as_})"
     need((REC / ".git").exists(), f"{REC} is not the records repository (no .git)")
-    own = subprocess.run(["git", "-C", str(REC), "rev-parse", "--absolute-git-dir"],
-                         capture_output=True, text=True).stdout.strip()
-    need(Path(own).resolve() == git_dir(), "ptt runs only in the primary checkout of the "
-         "records repository, not in a linked worktree: all sessions must share one state")
+    git_dir()  # Validate the checkout before accessing any records or markers.
     run = globals()["cmd_" + a.cmd.replace("-", "_")]
     writing = a.cmd in MUTATING or (a.cmd == "handover" and not a.check)
     with lock() if writing else nullcontext():
