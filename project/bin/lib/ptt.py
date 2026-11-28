@@ -745,6 +745,8 @@ def write_event(d, kind, fields, body=""):
     n = (evs[-1]["n"] if evs else 0) + 1
     path = d / f"{n:04d}-{kind}.md"
     fields = dict(fields, event=kind, date=record_time())
+    if fields.get("ready_since") is True:
+        fields["ready_since"] = fields["date"]
     text = "---\n" + "".join(f"{k}: {clean(v)}\n" for k, v in fields.items()) + "---\n"
     if body:
         text += "\n" + body.strip() + "\n"
@@ -756,6 +758,13 @@ def write_event(d, kind, fields, body=""):
 def add_event(d, kind, fields, body, message, also=(), *, activity=True):
     """Write the next event in d and commit it, with the new files in `also`;
     the caller holds the lock."""
+    if d.parent == TASKS / "open" and kind in ("release", "leave", "amend"):
+        task = task_info(d)
+        if kind in ("release", "leave") or (task["state"] == "blocked" and "depends" in fields):
+            depends = parse_ids(fields["depends"]) if "depends" in fields else task["depends"]
+            closed = {i["number"] for i in infos() if i["state"] == "closed"}
+            if closed.issuperset(depends):
+                fields = dict(fields, ready_since=True)
     new_dir = [] if d.exists() else [d]
     d.mkdir(parents=True, exist_ok=True)
     path = write_event(d, kind, fields, body)
@@ -1995,12 +2004,23 @@ def finish(i, kind, place, fields, body, message):
     target.parent.mkdir(parents=True, exist_ok=True)
     with open(event, "x") as f:
         f.write(text)
-    os.rename(i["dir"], target)
+    waiting = []
+    try:
+        if kind == "close":
+            for other in infos():
+                if other.get("blocked_by") == [i["number"]]:
+                    waiting.append(write_event(other["dir"], "ready-wait",
+                                               dict(dependency=tid(i["number"]), ready_since=fields["date"])))
+        os.rename(i["dir"], target)
+    except BaseException:
+        for path in [event, *waiting]:
+            path.unlink(missing_ok=True)
+        raise
 
     def undo():
         os.rename(target, i["dir"])
         (i["dir"] / event.name).unlink(missing_ok=True)
-    record(message, add=[target], remove=[i["dir"]], undo=undo)
+    record(message, add=[target, *waiting], remove=[i["dir"]], created=waiting, undo=undo)
 
 
 def not_root(i):
@@ -2956,7 +2976,7 @@ def seed_activity():
         # A prior installation may already have backfilled a merge event.
         # Importing history is not evidence that the task is active today.
         exclusions = [":(exclude)" + str(e["path"].relative_to(REC))
-                      for e in events(directory) if e.get("seeded") == "yes" and e["kind"] == "merge"]
+                      for e in events(directory) if e.get("seeded") == "yes" and e["kind"] in ("merge", "ready-wait")]
         stamp = git("log", "-1", "--format=%ct", "--", str(directory.relative_to(REC)),
                     *exclusions, check=False).stdout.strip()
         if stamp:
@@ -2983,10 +3003,28 @@ def seed_inbox_bases():
     write_status_marker(marker, "1\n")
 
 
+def seed_ready_waits():
+    marker = git_dir() / "ptt-seeded-ready-waits"
+    if marker.exists():
+        return
+    tasks = infos()
+    closes = {i["number"]: i["close_event"] for i in tasks if i["close_event"]}
+    for task in tasks:
+        if task["state"] != "ready" or any("ready_since" in e for e in events(task["dir"])):
+            continue
+        path = ready_event(task["ready_changes"], closes)
+        if path:
+            stamp = record_since(path)
+            add_event(task["dir"], "ready-wait", dict(ready_since=stamp or "unknown", seeded="yes"),
+                      "", f"task {tid(task['number'])}: backfill ready wait", activity=False)
+    write_status_marker(marker, "1\n")
+
+
 def cmd_seed_live(a):
     """Backfill live task facts once, under the same records lock as writers."""
     seed_activity()
     seed_inbox_bases()
+    seed_ready_waits()
     marker = git_dir() / "ptt-seeded-task-merges"
     if marker.is_file():
         return

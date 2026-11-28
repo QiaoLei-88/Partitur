@@ -1979,6 +1979,23 @@ else:
         self.assertIsNone(since("PR 1"))
         self.assertIsNone(json.loads(status(True))["requests"][0]["since"])
 
+    def test_upgrade_backfills_legacy_ready_wait_without_editing_release(self):
+        designer = self.designer()
+        task = self.task("ready", designer)
+        directory = self.rec / f"tasks/open/{task}-ready"
+        release, = directory.glob("*-release.md")
+        legacy = "\n".join(line for line in release.read_text().split("\n")
+                           if not line.startswith("ready_since:"))
+        release.write_text(legacy)
+        run("git", "-C", self.rec, "commit", "-qam", "legacy fixture")
+        self.ptt("seed-live")
+        seeded, = directory.glob("*-ready-wait.md")
+        date = re.search(r"(?m)^date: (.+)$", legacy)[1]
+        self.assertIn(f"ready_since: {date}\n", seeded.read_text())
+        self.assertEqual(release.read_text(), legacy)
+        self.ptt("seed-live")
+        self.assertEqual(list(directory.glob("*-ready-wait.md")), [seeded])
+
     def test_ready_since_follows_actual_dependency_transitions(self):
         designer = self.designer()
         first = self.task("first", designer)
@@ -1989,6 +2006,11 @@ else:
         def ready_rows():
             state = json.loads(self.ptt("status", "--json").stdout)
             return {r["item"]: r["since"] for r in state["rows"] if r["step"].startswith("ready to take")}
+
+        def recorded_starts():
+            directory = self.rec / "tasks/open/T0004-waiting"
+            return [line.removeprefix("ready_since: ") for p in sorted(directory.glob("*.md"))
+                    for line in p.read_text().splitlines() if line.startswith("ready_since: ")]
 
         def amend(deps, stamp):
             self.ptt("amend", task, "--as", designer, "--text", "dependencies", "--depends", deps,
@@ -2006,6 +2028,8 @@ else:
         self.assertNotIn("T4", ready_rows())
         amend("", "2020-02-11T12:00:00Z")
         self.assertEqual(ready_rows()["T4"], "2020-02-11T12:00:00Z")
+
+        self.assertEqual(recorded_starts(), ["2020-02-07T12:00:00Z", "2020-02-11T12:00:00Z"])
 
     def test_status_launch_arguments_work_with_a_configured_executable(self):
         (self.rec / "project-code").write_text("prtr\n")

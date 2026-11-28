@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Tasks record when they become ready, including when their last dependency
+  closes. Changing an already-satisfied dependency preserves the wait.
+
 - Taking a task or role saves its inbox starting commit. Updates backfill
   that commit without marking any unread items as seen.
 

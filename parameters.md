@@ -199,6 +199,12 @@ and resets `updated:` to the recording time. Only the author may edit it.
 A note without `from:` has an unknown author and is shown to its recipient.
 Status reads the stamp from the recorded version of the file. An absent,
 date-only, or invalid stamp gives `null`, as does an unrecorded file.
+When a release, return by a holder or dependency amendment starts a ready
+wait, that event carries `ready_since`. Closing the last open dependency
+adds a `ready-wait` event to the dependent in the same records commit.
+An update seeds the current wait of a ready task from the ordered legacy
+events. Missing or date-only legacy timestamps remain unknown.
+
 A ready task waits from release or return by its holder, or from the closure
 or dependency amendment that made it eligible. Inactivity alone has no
 event. The terminal appends the elapsed time for a known
