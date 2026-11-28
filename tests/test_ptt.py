@@ -257,6 +257,52 @@ else:
         self.assertIn("only the user", self.refused("free", "integrator", "--as", d,
                                                     "--reason", "x"))
 
+    def test_read_commands_start_only_the_required_git_processes(self):
+        designer = self.ptt("take", "designer", session="D").stdout.strip()
+        integrator = self.ptt("take", "integrator", session="I").stdout.strip()
+        number = self.task("probe", designer, kind="worker")
+        worker = self.ptt("take", number, session="W").stdout.strip()
+        status = self.rec / "tasks/open/T0001-probe/status.md"
+        status.write_text(status.read_text() + "\nBenchmark update.\n")
+        self.ptt("record", "--as", worker, "-m", "task status", str(status), session="W")
+        pins = self.request_pins()
+        req = self.rec / "pr/open/000001-probe"
+        req.mkdir(parents=True)
+        (req / "0001-request.md").write_text(
+            f"---\nkind: request\nsession: {worker}\ntask: {number}\n{pins}\n---\n")
+        self.ptt("record", "--as", worker, "-m", "request", str(req), session="W")
+        self.ptt("pr-move", "1", "merged", "--as", integrator,
+                 "-m", "pr 000001: merged as cafe1234", session="I")
+        receipt = self.rec / ".git/ptt-inbox" / worker
+        receipt.parent.mkdir(exist_ok=True)
+        before_merge = run("git", "-C", self.rec, "rev-parse", "HEAD^").stdout
+        identity = ["rev-parse"]
+        diff = identity + ["cat-file", "diff-tree"]
+        for command, session, expected in (
+                (["status"], "W", diff + ["cat-file"]),
+                (["inbox", "--quiet"], "W", diff + ["log"]),
+                (["inbox", "--quiet"], "X", identity),
+                (["whoami"], "W", identity),
+                (["who"], "W", diff + ["log"] * 3)):
+            with self.subTest(command=command, session=session):
+                receipt.write_text(before_merge)
+                trace = self.root / ("-".join(command + [session]) + ".trace")
+                env = dict(self.env(session=session), GIT_TRACE2_EVENT=str(trace))
+                result = run(sys.executable, self.rec / "bin/ptt", *command, env=env)
+                events = [json.loads(line) for line in trace.read_text().splitlines()]
+                starts = [e for e in events if e["event"] == "start"]
+                kinds = [e["name"] for e in events if e["event"] == "cmd_name"]
+                self.assertEqual(len(starts), len(expected))
+                self.assertEqual(kinds, expected)
+                for event in starts:
+                    argv = event["argv"]
+                    if "log" in argv:
+                        self.assertIn("-1", argv)
+                        self.assertTrue(any(re.fullmatch(r"[0-9a-f]+\.\.HEAD", a) for a in argv))
+                        self.assertIn("--", argv)
+                if command == ["inbox", "--quiet"]:
+                    self.assertEqual(bool(result.stdout), session == "W")
+
     def test_single_whoami_reads_only_live_task_histories(self):
         self.designer()
         archived = self.rec / "tasks/done/T0001-finished"
