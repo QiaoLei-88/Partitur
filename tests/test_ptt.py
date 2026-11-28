@@ -38,6 +38,12 @@ def run(*args, cwd=None, check=True, env=None, input=None):
     return r
 
 
+def real_process(method):
+    """Run this case's ptt calls with real process identity and lock ownership."""
+    method.real_process = True
+    return method
+
+
 class Ptt(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -99,15 +105,8 @@ else:
         env = self.env(env, session)
         script = str(self.rec / "bin" / "ptt")
         argv = [script, *map(os.fspath, args)]
-        # These cases exercise process identity, competing writers or lock ownership.
-        process_tests = {
-            "test_concurrent_take_has_one_winner", "test_concurrent_role_take_has_one_winner",
-            "test_take_and_cancel_race_stays_consistent", "test_record_alongside_task_changes",
-            "test_lock_of_a_dead_process_is_removed", "test_reused_process_number_does_not_keep_a_lock",
-            "test_lock_of_another_machine_is_removed_only_by_force", "test_broken_lock_is_removed_only_by_force",
-            "test_failed_record_leaves_nothing",
-        }
-        if os.environ.get("PARTITUR_TEST_SUBPROCESS") == "1" or self._testMethodName in process_tests:
+        method = getattr(type(self), self._testMethodName, None)
+        if os.environ.get("PARTITUR_TEST_SUBPROCESS") == "1" or getattr(method, "real_process", False):
             return run("python3", *argv, check=check, env=env)
 
         stdout, stderr = StringIO(), StringIO()
@@ -1048,6 +1047,7 @@ else:
         (d / "0002-decision.md").write_text("---\nkind: decision\ndecision: changes-requested\n---\n")
         self.ptt("leave", "integrator-1")
 
+    @real_process
     def test_concurrent_take_has_one_winner(self):
         d = self.designer()
         n = self.task("race", d)
@@ -1060,6 +1060,7 @@ else:
         takes = list((self.rec / "tasks" / "open").glob("T0001-*/[0-9][0-9][0-9][0-9]-take.md"))
         self.assertEqual(len(takes), 1)
 
+    @real_process
     def test_concurrent_role_take_has_one_winner(self):
         procs = [subprocess.Popen(["python3", str(self.rec / "bin" / "ptt"), "take", "designer"],
                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
@@ -1068,6 +1069,7 @@ else:
         codes = [p.communicate() and p.returncode for p in procs]
         self.assertEqual(codes.count(0), 1, codes)
 
+    @real_process
     def test_take_and_cancel_race_stays_consistent(self):
         d = self.designer()
         for k in range(6):
@@ -1165,6 +1167,7 @@ else:
         r = self.ptt("record", "-m", "typo", str(self.rec / "c.md"), check=False)
         self.assertIn("c.md is not in the records\n", r.stderr)
 
+    @real_process
     def test_record_alongside_task_changes(self):
         d = self.designer()
         notes = self.rec / "notes.txt"
@@ -1210,6 +1213,7 @@ else:
         (self.rec / ".git" / "index.lock").unlink(missing_ok=True)   # git's own, killed too
         run("git", "-C", str(self.rec), "reset", "-q")
 
+    @real_process
     def test_lock_of_a_dead_process_is_removed(self):
         proc, hook, owner = self.held_lock()
         env = dict(self.env(), PTT_LOCK_WAIT="0.5")
@@ -1223,6 +1227,7 @@ else:
         self.assertIn("removed a stale lock", r.stderr)
         self.assertFalse(owner.exists())
 
+    @real_process
     def test_reused_process_number_does_not_keep_a_lock(self):
         proc, hook, owner = self.held_lock()
         self.kill(proc, hook)
@@ -1231,6 +1236,7 @@ else:
         self.assertIn("removed the lock", self.ptt("unlock").stdout)
         self.assertIn("not locked", self.ptt("unlock").stdout)
 
+    @real_process
     def test_lock_of_another_machine_is_removed_only_by_force(self):
         proc, hook, owner = self.held_lock()
         self.kill(proc, hook)
@@ -1243,6 +1249,7 @@ else:
         self.assertIn("removed the lock", self.ptt("unlock", "--force").stdout)
         self.ptt("take", "integrator")
 
+    @real_process
     def test_broken_lock_is_removed_only_by_force(self):
         lock = self.rec / ".git" / "ptt.lock.d"
         # an empty one is replaced by the next command's lock; the others block it
@@ -1261,6 +1268,7 @@ else:
             self.assertFalse(lock.exists())
         self.ptt("take", "integrator")
 
+    @real_process
     def test_failed_record_leaves_nothing(self):
         d = self.designer()
         (self.rec / ".git" / "index.lock").write_text("")
