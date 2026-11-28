@@ -1382,10 +1382,24 @@ def write_pattern(name):
 
 
 @record_cache
-def last_write(name):
-    """The time of NAME's last commit in the records, or None."""
+def legacy_last_write(name):
+    """Historical attribution for the one-time upgrade."""
     out = git("log", "-1", "--format=%ct", "-E", "--grep", write_pattern(name), check=False).stdout.strip()
     return int(out) if out else None
+
+
+def marker_time(group, name):
+    directory = marker_directory(group)
+    if directory is None:
+        return None
+    try:
+        return int((directory / name).read_text().strip())
+    except (FileNotFoundError, ValueError):
+        return None
+
+
+def last_write(name):
+    return marker_time("ptt-holder-write", name)
 
 
 def ago(t):
@@ -1402,7 +1416,7 @@ def handover_dir():
     return git_dir() / "ptt-handover"
 
 
-def handovers(bindings, *, clean=False):
+def handovers(bindings, *, clean=False, legacy=False):
     """Read live holders' markers. Only the locked resume command removes stale ones."""
     directory = handover_dir()
     try:
@@ -1431,12 +1445,14 @@ def handovers(bindings, *, clean=False):
         markers[name] = (fields["commit"], stamp)
 
     valid = set()
-    if markers:
+    if legacy and markers:
         head = head_commit()
         pending = {name: base for name, (base, _) in markers.items() if base != head}
         valid = set(markers) - pending.keys()
         if pending:
             valid.update(unchanged_handovers(head, pending))
+    if not legacy:
+        valid = set(markers)
     if clean:
         for name in names - valid:
             remove_handover(directory / name)
@@ -3171,7 +3187,7 @@ def seed_activity():
         if stamp:
             write_holder_or_task_marker("ptt-task-write", directory.name, stamp)
     for name, _, _ in holdings():
-        stamp = last_write(name)
+        stamp = legacy_last_write(name)
         if stamp is not None:
             write_holder_or_task_marker("ptt-holder-write", name, stamp)
     write_status_marker(marker, "1\n")
@@ -3213,7 +3229,7 @@ def cmd_seed_live(a):
     """Backfill live task facts once, under the same records lock as writers."""
     migrated = git_dir() / "ptt-seeded-handovers"
     if not migrated.exists():
-        handovers({name: sessions[-1] for name, _, sessions in holdings()}, clean=True)
+        handovers({name: sessions[-1] for name, _, sessions in holdings()}, clean=True, legacy=True)
         write_status_marker(migrated, "1\n")
     seed_activity()
     seed_inbox_bases()

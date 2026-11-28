@@ -2700,11 +2700,14 @@ else:
         self.assertEqual(status(), {designer: expected, integrator: None})
         original = marker.read_text()
         for bad in (original.replace("session=D", "session=elsewhere"),
-                    re.sub(r"commit=.+", "commit=" + "a" * 40, original),
+                    re.sub(r"commit=.+", "commit=malformed", original),
                     original.replace("time=1577934245.125", "time=nan")):
             marker.write_text(bad)
             self.assertIsNone(status()[designer])
 
+        # A well-formed marker is authoritative after the writer migration.
+        marker.write_text(re.sub(r"commit=.+", "commit=" + "a" * 40, original))
+        self.assertEqual(status()[designer], expected)
         marker.write_text(original)
         self.ptt("leave", designer, session="D")
         successor = self.ptt("take", "designer", session="E").stdout.strip()
