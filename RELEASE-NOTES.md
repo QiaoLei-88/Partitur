@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Status takes wait times from recorded UTC timestamps. A date-only or
+  unstamped record shows no elapsed time (`since: null` in JSON), without
+  looking up the file's commit history. Request messages currently carry
+  only a calendar date, so request rows show no elapsed time.
+
 - The inbox and status show older notes without `from:` to their recipient.
   They no longer search commit subjects to infer the author.
 

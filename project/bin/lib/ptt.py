@@ -1316,13 +1316,11 @@ def subtree(name):
     return [i for i in infos() if i["number"].startswith(n + ".")]
 
 
-def recent_record_times():
-    """Answer common path-time questions from one bounded walk of recent commits.
-    Stop at a merge: older paths still use Git's normal path-history simplification.
-    """
+def recent_task_times():
+    """Find recently changed task directories for the inactivity check."""
     log = git("log", "-32", "--first-parent", "--no-renames", "--name-status", "-z",
               "--format=%x00%ct %P", check=False).stdout
-    directories, created, revised = {}, {}, {}
+    directories = {}
     tokens = iter(log.split("\0"))
     for token in tokens:
         if not token:
@@ -1331,15 +1329,11 @@ def recent_record_times():
                 break
             stamp = int(header[0])
             continue
-        kind, path = token.strip(), next(tokens)
+        path = next(tokens)  # the status token is followed by its path
         parts = path.split("/", 3)
         if len(parts) == 4 and parts[0] == "tasks":
             directories.setdefault("/".join(parts[:3]), stamp)
-        if kind == "A":
-            created.setdefault(path, stamp)
-        if kind in ("A", "M"):
-            revised.setdefault(path, stamp)
-    return directories, created, revised
+    return directories
 
 
 def last_record(i):
@@ -2980,38 +2974,36 @@ def status_holders(tasks):
 @record_cache
 def changed_record_paths():
     return set(git("diff-index", "--name-only", "-z", "--no-renames", "HEAD",
-                   "--", "tasks", "roles", "handoff/notes").stdout.split("\0"))
+                   "--", "tasks", "roles", "handoff/notes", "pr/open").stdout.split("\0"))
 
 
-def record_since(path, created, revised):
-    # Numbered events start with their creation. A revised note is new inbox work.
-    change = "AM" if path.parent == REC / "handoff/notes" else "A"
+def record_since(path):
     rel = str(path.relative_to(REC))
     key, place = tree_key(rel)
-    if key[0] != "pr" and tree("HEAD").get(key, (None,))[0] == place:
-        # A pending edit may remove or forge the recorded timestamp.
-        if rel in changed_record_paths():
-            fields = parse_front_matter(git("show", f"HEAD:{rel}").stdout)[0]
-        else:
-            fields = front_matter(path)[0]
-        stamp = fields.get("updated" if change == "AM" else "date", "")
-        if re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", stamp):
-            return stamp
-    recent = (revised if change == "AM" else created).get(str(path.relative_to(REC)))
-    if recent is not None:
-        return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(recent))
-    stamp = git("--literal-pathspecs", "log", "-1", "--no-renames", f"--diff-filter={change}",
-                "--format=%ct", "--", str(path.relative_to(REC))).stdout.strip()
-    if stamp:
-        return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(int(stamp)))
+    if key[0] == "pr" and place == "merged":
+        return None  # The request header dates its opening, not its move.
+    if tree("HEAD").get(key, (None,))[0] != place:
+        return None
+    # A pending edit may remove or forge the recorded timestamp.
+    if rel in changed_record_paths():
+        fields = parse_front_matter(git("show", f"HEAD:{rel}").stdout)[0]
+    else:
+        fields = front_matter(path)[0]
+    stamp = fields.get("updated" if key[0] == "notes" else "date", "")
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", stamp):
+        try:
+            datetime.fromisoformat(stamp[:-1])
+        except ValueError:
+            return None
+        return stamp
 
 
 def records_status():
     with ThreadPoolExecutor(max_workers=1) as reader:
-        history = reader.submit(recent_record_times)
+        history = reader.submit(recent_task_times)
         tasks, requests = infos(), open_requests()
         holders, unread = status_holders(tasks)
-        directory_times, created, revised = history.result()
+        directory_times = history.result()
     marked = handovers({h["name"]: h["session_id"] for h in holders})
     for h in holders:
         stamp = marked.get(h["name"])
@@ -3023,7 +3015,7 @@ def records_status():
     for r in waiting_rows(tasks, requests, directory_times):
         path = r["path"]
         if path and path not in since:
-            since[path] = record_since(path, created, revised)
+            since[path] = record_since(path)
         actor, event = r["actor"], r["event"]
         seen = event not in unread[actor] if actor in unread and event else None
         carry = carry_command = None
