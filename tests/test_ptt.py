@@ -37,11 +37,15 @@ def run(*args, cwd=None, check=True, env=None, input=None):
 
 
 class Ptt(unittest.TestCase):
-    def setUp(self):
-        self.root = Path(tempfile.mkdtemp())
-        self.codex = self.root / "queue tools" / "codex"
-        self.codex.parent.mkdir()
-        self.codex.write_text("""#!/usr/bin/env python3
+    @classmethod
+    def setUpClass(cls):
+        template = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(template.cleanup)
+        cls.template = Path(template.name)
+        rec = cls.template / "workspace"
+        codex = cls.template / "queue tools" / "codex"
+        codex.parent.mkdir()
+        codex.write_text("""#!/usr/bin/env python3
 import json, sys, time
 from pathlib import Path
 root = Path(__file__).parent
@@ -55,23 +59,26 @@ else:
         print('queue rejected by test executable', file=sys.stderr)
     sys.exit(int(mode))
 """)
-        self.codex.chmod(0o755)
-        self.rec = self.root / "workspace"
-        (self.rec / "bin").mkdir(parents=True)
-        copy_tools(self.rec / "bin", "ptt", "pr")
-        (self.rec / "tasks").mkdir()
-        shutil.copy(HERE / "templates" / "charter.md", self.rec / "tasks" / "charter-template.md")
-        root = self.rec / "tasks" / "open" / "T0000-design"
+        codex.chmod(0o755)
+        (rec / "bin").mkdir(parents=True)
+        copy_tools(rec / "bin", "ptt", "pr")
+        (rec / "tasks").mkdir()
+        shutil.copy(HERE / "templates" / "charter.md", rec / "tasks" / "charter-template.md")
+        root = rec / "tasks" / "open" / "T0000-design"
         root.mkdir(parents=True)
         shutil.copy(HERE / "templates" / "root-charter.md", root / "charter.md")
-        run("git", "-C", str(self.rec), "init", "-q", "-b", "master")
-        run("git", "-C", str(self.rec), "config", "user.email", "t@example.org")
-        run("git", "-C", str(self.rec), "config", "user.name", "t")
-        run("git", "-C", str(self.rec), "add", "-A")
-        run("git", "-C", str(self.rec), "commit", "-qm", "init")
+        run("git", "-C", str(rec), "init", "-q", "-b", "master")
+        run("git", "-C", str(rec), "config", "user.email", "t@example.org")
+        run("git", "-C", str(rec), "config", "user.name", "t")
+        run("git", "-C", str(rec), "add", "-A")
+        run("git", "-C", str(rec), "commit", "-qm", "init")
 
-    def tearDown(self):
-        shutil.rmtree(self.root)
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root)
+        shutil.copytree(self.template, self.root, dirs_exist_ok=True)
+        self.rec = self.root / "workspace"
+        self.codex = self.root / "queue tools" / "codex"
 
     def env(self, base=None, session=None):
         """The environment of a session with the given ID (none by default)."""
