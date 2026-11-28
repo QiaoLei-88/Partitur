@@ -1598,7 +1598,7 @@ else:
 
     def status_row(self, item, step, actor, seen):
         data = json.loads(self.ptt("status", "--json").stdout)
-        self.assertEqual(data["format"], 1)
+        self.assertEqual(data["format"], 2)
         row, = (r for r in data["rows"] if r["item"] == item)
         self.assertEqual((row["step"], row["actor"], row["seen"]), (step, actor, seen))
         if actor != "user" or not item.startswith("PR "):
@@ -2091,7 +2091,7 @@ else:
         child = self.task("child", sub)
         self.ptt("amend", parent, "--as", d, "--text", "more")
         state = json.loads(self.ptt("status", "--json").stdout)
-        self.assertEqual(state["format"], 1)
+        self.assertEqual(state["format"], 2)
         self.assertEqual({h["name"]: h["tool"] for h in state["holders"]},
                          {d: "unknown", sub: "claude"})
         row, = (r for r in state["rows"] if r["actor"] == sub)
@@ -2261,6 +2261,7 @@ else:
         self.ptt("free", n, "--as", designer, "--reason", "gone", "--force")
         self.ptt("cancel", n, "--as", designer, "--reason", "superseded")
         data = json.loads(self.ptt("status", "--json").stdout)
+        self.assertNotIn(n, [t["id"] for t in data["tasks"]])
         ends = [e for e in data["ended"] if e["holder"] == worker]
         self.assertEqual([e["end"] for e in ends], ["freed", "cancelled"])
         self.assertEqual(ends[0]["session_name"], ends[1]["session_name"])

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- `pr list` counts decided requests awaiting cleanup. Use `pr gc` to
+  check cooldowns and see which removal commands are available.
+
+- Status JSON format 2 lists unfinished tasks. Ordinary status skips the
+  run inventory. Use `ptt status --cleanup` for the complete status plus
+  cleanup reminders; the status and brief skills use this option.
+
 - Taking, resuming and ending a hold record its conversation name and
   tool for direct lookup. Updating a project preserves earlier names.
 

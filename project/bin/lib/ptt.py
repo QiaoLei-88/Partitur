@@ -3,7 +3,7 @@
 Usage (NAME is the holder name a session received when it took its role or
 task; a task is given by its ID, `T0007` (also `0007` or `7`), sub-task
 `T0007.1`, by its full name `T0007-slug`, or by its slug):
-  ptt status [--json]              what waits on whom across the project (read-only)
+  ptt status [--json] [--cleanup]  what waits on whom across the project (read-only)
   ptt who                          whether nudges are on; who holds which role and task,
                                    its session name, and its unseen items (new since its
                                    inbox last looked)
@@ -3464,10 +3464,10 @@ def records_status():
             tool = session_tool(e["sessions"][-1], recorded)
             entry["carry_command"] = dict(tool=tool, text=INBOX_COMMANDS.get(tool))
     ended = [entry for _, entry in ended]
-    return dict(format=1, nudges=nudges_on(), rows=rows, holders=holders, ended=ended,
+    return dict(format=2, nudges=nudges_on(), rows=rows, holders=holders, ended=ended,
                 tasks=[dict(id=tid(i["number"]), slug=i["slug"], state=i["state"],
                             holder=i["holder"], depends=list(map(tid, i["depends"])),
-                            blocked_by=list(map(tid, i.get("blocked_by", [])))) for i in tasks],
+                            blocked_by=list(map(tid, i.get("blocked_by", [])))) for i in tasks if i["place"] == "open"],
                 takeable=takeable, requests=[dict(number=int(d.name[:6]), title=r["title"],
                     task=r["task"], repo=r["repo"], step=r["step"], kind=r["kind"],
                     author=r["author"], requester=r["requester"], writer=r["writer"],
@@ -3475,8 +3475,8 @@ def records_status():
                     for d, r in requests])
 
 
-def project_status():
-    if not (REC.parent / "test-runs").is_dir():
+def project_status(cleanup=False):
+    if not cleanup or not (REC.parent / "test-runs").is_dir():
         return records_status()
     tool = sibling("test-run")
     with ThreadPoolExecutor(max_workers=1) as pool:
@@ -3520,9 +3520,9 @@ def decision_line(detail):
 
 def cmd_status(a):
     import json
-    state = project_status()
+    state = project_status(getattr(a, "cleanup", False))
     if a.json:
-        # Format 1 readers expect both stance fields, including on direct decisions.
+        # Include both stance fields on direct decisions as well.
         for row in state["rows"]:
             detail = row["detail"]
             if detail and "review" in detail and "author" not in detail:
@@ -3664,7 +3664,7 @@ def run_main():
         return p
     add("seed-live")
     add("who")
-    add("status", json=dict(action="store_true"))
+    add("status", json=dict(action="store_true"), cleanup=dict(action="store_true"))
     add("nudges")
     sub.choices["nudges"].add_argument("state", nargs="?", choices=("on", "off"))
     add("whoami")

@@ -588,7 +588,12 @@ class RunGc(unittest.TestCase):
         self.records_commit()
 
         state = json.loads(run("python3", str(self.records / "bin/ptt"), "status", "--json").stdout)
-        self.assertEqual(state["format"], 1)
+        self.assertEqual(state["format"], 2)
+        with_cleanup = json.loads(run("python3", str(self.records / "bin/ptt"), "status", "--json",
+                                      "--cleanup").stdout)
+        row, = [r for r in with_cleanup["rows"] if "count" in (r["detail"] or {})]
+        self.assertEqual(state, dict(with_cleanup, rows=[r for r in with_cleanup["rows"] if r != row]))
+        state = with_cleanup
         details = {row["item"]: row["detail"] for row in state["rows"]}
         self.assertEqual(details[f"{owner} has 1 run record to clean up"], {"holder": owner, "count": 1})
         self.assertEqual(details["PR 2"], {"review": "0002", "recommendation": "merge",
@@ -649,7 +654,7 @@ class RunGc(unittest.TestCase):
         self.records_commit(f"Evidence: {records_only.name}")
 
         def status(*args):
-            return run("python3", str(self.records / "bin/ptt"), "status", *args).stdout
+            return run("python3", str(self.records / "bin/ptt"), "status", "--cleanup", *args).stdout
 
         def cleanup_rows():
             return [row for row in json.loads(status("--json"))["rows"]

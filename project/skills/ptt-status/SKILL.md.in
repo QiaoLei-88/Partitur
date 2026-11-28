@@ -9,7 +9,7 @@ disable-model-invocation: true
 The command, or an AtE naming these records, approves the records this skill
 writes (it writes none); other work needs AtE (rules file).
 
-Run `<records>/bin/ptt status`. Report as the rules file says: an overview
+Run `<records>/bin/ptt status --cleanup`. Report as the rules file says: an overview
 line per item, then one topic at a time, starting with what waits on the
 user. Use the actors and steps as printed. For an unseen item whose
 session you cannot nudge, give the printed carry line verbatim. Until the author replies,
