@@ -1850,6 +1850,62 @@ else:
         self.assertEqual([e["end"] for e in json.loads(self.ptt("status", "--json").stdout)["ended"]],
                          ["freed"])
 
+    def test_status_ended_entries_say_whether_the_end_was_seen(self):
+        d = self.designer()
+        marks = self.rec / ".git" / "ptt-inbox"
+
+        def status_of(holder):
+            before = {p.name: p.read_bytes() for p in marks.glob("*")} if marks.is_dir() else {}
+            ended = json.loads(self.ptt("status", "--json").stdout)["ended"]
+            after = {p.name: p.read_bytes() for p in marks.glob("*")} if marks.is_dir() else {}
+            self.assertEqual(before, after)             # status never moves a marker
+            entry, = [e for e in ended if e["holder"] == holder]
+            return entry["seen"], entry["carry_command"]
+
+        for tool, key, text in (("claude", "CLAUDE_CODE_SESSION_ID", "/ptt-inbox"),
+                                ("codex", "CODEX_THREAD_ID", "$ptt-inbox"),
+                                ("agy", "ANTIGRAVITY_CONVERSATION_ID", "/ptt-inbox")):
+            with self.subTest(tool=tool):
+                n = self.task(tool, d)
+                env = dict(self.env(), **{key: f"{tool}-session"})
+                ptt = ("python3", str(self.rec / "bin/ptt"))
+                w = run(*ptt, "take", n, env=env).stdout.strip()
+                run(*ptt, "done", n, "--as", w, env=env)
+                self.ptt("close", n, "--as", d)
+                self.assertEqual(status_of(w), (False, dict(tool=tool, text=text)))
+                self.ptt("inbox", w)                    # another session: not the holder's
+                self.assertEqual(status_of(w), (False, dict(tool=tool, text=text)))
+                self.assertIn(f"was closed by {d}", run(*ptt, "inbox", "--quiet", env=env).stdout)
+                self.assertEqual(status_of(w), (True, None))
+                self.assertEqual(run(*ptt, "inbox", "--quiet", env=env).stdout, "")
+                self.assertTrue((marks / w).is_file())
+        n = self.task("sessionless", d)
+        w = self.ptt("take", n).stdout.strip()
+        self.ptt("free", n, "--as", d, "--force", "--reason", "gone")
+        self.assertEqual(status_of(w), (False, None))
+        i = self.ptt("take", "integrator", session="I").stdout.strip()
+        self.ptt("leave", i, session="I")               # its own leave: nothing to carry
+        self.assertEqual(status_of(i), (True, None))
+        n = self.task("freed-then-cancelled", d)
+        w = self.ptt("take", n, session="W").stdout.strip()
+        self.ptt("free", n, "--as", d, "--force", "--reason", "gone")
+        self.ptt("inbox", "--quiet", session="W")
+        self.ptt("cancel", n, "--as", d, "--reason", "unneeded")
+        ends = {e["end"]: (e["seen"], e["carry_command"])
+                for e in json.loads(self.ptt("status", "--json").stdout)["ended"] if e["holder"] == w}
+        unseen = (False, dict(tool="unknown", text=None))
+        self.assertEqual(ends, {"freed": (True, None), "cancelled": unseen})
+        self.ptt("inbox", "--quiet", session="W")
+        ends = [e["seen"] for e in json.loads(self.ptt("status", "--json").stdout)["ended"]
+                if e["holder"] == w]
+        self.assertEqual(ends, [True, True])
+        trace = self.root / "trace"
+        self.ptt("status", "--json", env=dict(os.environ, GIT_TRACE=str(trace)))
+        calls = trace.read_text().replace("'", "")
+        self.assertEqual(calls.count("cat-file --batch-check=%(objecttype)"), 1)
+        self.assertNotIn("merge-base --is-ancestor", calls)   # no history walk per end
+        self.assertNotRegex(calls, r"log -1 --format=%H -- \S+-(leave|close|cancel)\.md")
+
     def test_inbox_shows_what_is_new_once(self):
         d = self.ptt("take", "designer", session="D").stdout.strip()
         n = self.task("probe", d)

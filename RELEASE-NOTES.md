@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `ptt status --json` `ended[]` entries give `seen` and `carry_command`,
+  so a panel can offer the inbox command to an ended holder until its
+  inbox has reported the end; Codex and Antigravity have no nudge for it.
 - Before reporting done or leaving, holders show both the disk inventory
   and their own outstanding entries, then record the cleanup decisions and
   results. A supervisor checks both outcomes before closing a task.
