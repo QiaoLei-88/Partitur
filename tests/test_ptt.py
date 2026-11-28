@@ -399,7 +399,7 @@ else:
         (req / "0001-request.md").write_text(f"---\n{pins}\n---\n")
         self.ptt("record", "-m", "pr 000001: submit", "--as", "track-T0001", str(req))
         run("git", "-C", str(self.rec), "config", "diff.renames", "false")
-        moved = self.ptt("pr-move", "1", "merged", "-m", "pr 000001: merged", "--as", "integrator-1")
+        moved = self.ptt("pr-move", "1", "merged", "--merge-commit", "d00d123", "-m", "pr 000001: merged", "--as", "integrator-1")
         self.assertRegex(moved.stderr, r"recorded [0-9a-f]+: R100 "
                          r"pr/open/000001-x/0001-request.md -> pr/merged/000001-x/0001-request.md\n")
         log = run("git", "-C", str(self.rec), "log", "--format=%s").stdout
@@ -1358,7 +1358,7 @@ else:
         (req / "0001-request.md").write_text(f"---\n{pins}\n---\n")
         self.ptt("record", "-m", "submit", str(req))
         merged = self.rec / "pr" / "merged" / "000001-x"
-        self.assertIn("moved to pr/merged", self.ptt("pr-move", "1", "merged", "-m", "merged").stdout)
+        self.assertIn("moved to pr/merged", self.ptt("pr-move", "1", "merged", "-m", "pr 000001: merged as abcd").stdout)
         self.assertTrue((merged / "0001-request.md").exists())
         self.assertEqual(run("git", "-C", str(self.rec), "status", "--porcelain").stdout, "")
         req.mkdir()
@@ -1792,7 +1792,7 @@ else:
                 request(start, task, worker)
                 self.ptt("pr-move", str(start), "closed", "-m", "withdrawn")
                 request(start + 1, "none", worker)
-                self.ptt("pr-move", str(start + 1), "merged", "-m", "taskless")
+                self.ptt("pr-move", str(start + 1), "merged", "--merge-commit", "abcd0001", "-m", "taskless")
                 no_wait()
 
                 # The smaller request number merges last. All commit times tie.
@@ -1801,7 +1801,7 @@ else:
                 request(last + 1, task, worker)
                 if tool == "codex":
                     run(*cli, "inbox", env=env)  # this reader saw the open request
-                self.ptt("pr-move", str(last + 1), "merged", "-m", "earlier merge")
+                self.ptt("pr-move", str(last + 1), "merged", "--merge-commit", "abcd0002", "-m", "earlier merge")
                 no_wait()
                 commit = "abc1234"
                 decision = directory / "0002-decision.md"
@@ -1831,8 +1831,8 @@ else:
                 no_wait()  # the recorded done still follows that merge
                 request(last + 2, task, worker)
                 run(*cli, "inbox", env=env)
-                self.ptt("pr-move", str(last + 2), "merged", "-m", "imported merge")
-                self.status_row(f"T{int(task[1:])} (PR {last + 2} merged as unknown)",
+                self.ptt("pr-move", str(last + 2), "merged", "--merge-commit", "abcd0003", "-m", "imported merge")
+                self.status_row(f"T{int(task[1:])} (PR {last + 2} merged as abcd0003)",
                                 "write the done report", worker, False)
                 self.ptt("free", task, "--as", designer, "--force", "--reason", "end the hold")
                 no_wait()
@@ -1997,7 +1997,7 @@ else:
         check(stamp)
         self.assertIn("nothing to record", self.ptt("record", "-m", "retry", str(review)).stdout)
 
-        self.ptt("pr-move", "1", "merged", "-m", "merge")
+        self.ptt("pr-move", "1", "merged", "-m", "pr 000001: merged as abcd")
         merged = self.rec / "pr/merged" / directory.name
         self.assertEqual((merged / request.name).read_bytes(), original)
         cleanup = merged / "0003-cleanup.md"
@@ -2483,7 +2483,7 @@ else:
         self.assertIn(f"ptt inbox for {w}", quiet)
         self.assertIn("request 000001: new decision 0003", quiet)
         self.assertEqual(self.ptt("inbox", "--quiet", session="W").stdout, "")
-        self.ptt("pr-move", "1", "merged", "-m", "pr 000001: merged", session="I")
+        self.ptt("pr-move", "1", "merged", "-m", "pr 000001: merged as abcd", session="I")
         self.assertIn("request 000001: now merged", self.ptt("inbox", w).stdout)
 
     def test_merge_notices_go_only_to_the_direct_supervisor_once(self):
@@ -2538,7 +2538,7 @@ else:
                     if requester != sub:
                         self.assertNotIn(f"inbox {sub}`", moved.stderr)
 
-    def test_merge_notice_finds_the_local_merge_and_reports_a_missing_sha(self):
+    def test_merge_move_requires_a_recorded_or_explicit_sha(self):
         d = self.ptt("take", "designer", session="D").stdout.strip()
         n = self.task("merged", d)
         w = self.ptt("take", n, session="W").stdout.strip()
@@ -2554,7 +2554,7 @@ else:
         merge = run("git", "-C", str(code), "rev-parse", "HEAD").stdout.strip()
         base = run("git", "-C", code, "rev-parse", "feature^").stdout.strip()
         head = run("git", "-C", code, "rev-parse", "feature").stdout.strip()
-        for number, expected in ((1, merge), (2, "unknown")):
+        for number in (1, 2):
             request = self.rec / "pr" / "open" / f"{number:06d}-change"
             request.mkdir(parents=True)
             (self.rec / "pr" / "repos").write_text("code code main\n")
@@ -2562,7 +2562,22 @@ else:
                 f"---\nkind: request\nsession: {w}\ntask: {n}\nrepo: code\nbase: {base}\nhead: {head}\n---\n")
             self.ptt("record", "-m", "request", str(self.rec / "pr"))
             self.ptt("inbox", d, session="D")
-            self.ptt("pr-move", str(number), "merged", "-m", "move")
+            args = ("pr-move", str(number), "merged", "-m", "move")
+            before = run("git", "-C", self.rec, "rev-parse", "HEAD").stdout
+            for extra in ((), ("--merge-commit", "unknown")):
+                self.assertIn("a merge commit SHA is required", self.refused(*args, *extra))
+                self.assertTrue(request.is_dir())
+                self.assertEqual(run("git", "-C", self.rec, "rev-parse", "HEAD").stdout, before)
+                self.assertEqual(run("git", "-C", self.rec, "status", "--porcelain").stdout, "")
+            if number == 1:
+                self.ptt(*args, "--merge-commit", merge)
+                expected = merge
+            else:
+                # Old records can have a committed move without an event or merge SHA.
+                dest = self.rec / "pr/merged" / request.name
+                run("git", "-C", self.rec, "mv", str(request), str(dest))
+                run("git", "-C", self.rec, "commit", "-qm", "legacy move")
+                expected = "unknown"
             self.assertIn(f"{n}: request {number:06d} merged as {expected}",
                           self.ptt("inbox", d, session="D").stdout)
 
@@ -3335,7 +3350,7 @@ else:
         self.assertEqual(self.ptt("who").stdout.splitlines()[0], "nudges      on")
         # a done report, to the supervisor; a request moved, to its requester
         self.assertEqual(nudged(self.ptt("done", n, "--as", w, session=sw)), [d])
-        self.assertEqual(nudged(self.ptt("pr-move", "1", "merged", "-m", "m", session=si)), [w])
+        self.assertEqual(nudged(self.ptt("pr-move", "1", "merged", "-m", "pr 000001: merged as abcd", session=si)), [w])
         # a close, to the former holder
         self.assertEqual(nudged(self.ptt("close", n, "--as", d, session=sd)), [w])
         # a holder without a recorded session name gets a manual fallback

@@ -135,8 +135,11 @@ and writes that bypass `ptt` (including plain Git in the records).
 When `ptt pr-move N merged` moves a request for an open task, the same
 records commit adds `MMMM-merge.md` in that task directory. Its `request`,
 `request_dir` and `merge_commit` identify the moved request and code merge.
-The move subject supplies the commit; an imported decision can supply
-`merge_commit`. If both lack it, the event records `unknown`. For the supervisor’s inbox notification, that move also records the result of the legacy local merge lookup in `notice_commit`. Reading the notification consults the task event. A legacy move without an event uses the recorded decision SHA if available, or `unknown`.
+The move subject supplies the commit, followed by the decision's `merge_commit`
+and the explicit `--merge-commit SHA` fallback. A move to `merged` requires a
+4–64 digit hexadecimal Git object name, including for a taskless request.
+A missing SHA leaves the request in place. Existing events and legacy decisions
+remain readable, including an old notification with an unknown merge commit.
 `install --update` runs the locked `ptt seed-live` operation to backfill
 the last merge still awaiting a done report for each open task, including
 unheld tasks and tasks with an open request. A seeded event has `seeded: yes`; its recording

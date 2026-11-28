@@ -57,7 +57,7 @@ task; a task is given by its ID, `T0007` (also `0007` or `7`), sub-task
   ptt reopen TASK --as NAME --reason TEXT   supervisor: reject the report
   ptt cancel TASK --as NAME --reason TEXT   supervisor: cancel a task nobody holds
   ptt seed-live                    install --update backfills live task records and holder markers
-  ptt pr-move N merged|closed -m MESSAGE [--as NAME]
+  ptt pr-move N merged|closed -m MESSAGE [--merge-commit SHA] [--as NAME]
                                    integrator: move a decided request, recorded at once
   ptt record -m MESSAGE [--as NAME] PATH...
                                    commit exactly these paths of the records repository
@@ -2295,11 +2295,12 @@ def cmd_cancel(a):
 
 
 def moved_merge_commit(number, subject, directory):
-    match = re.match(rf"pr {number}: merged as ([0-9a-f]{{4,64}})\b", subject)
+    match = re.match(rf"pr {number}: merged as ([0-9a-fA-F]{{4,64}})\b", subject)
     if match:
         return match[1]
     decision = pr_tool()["decision"](directory, fields=message_fields) or {}
-    return decision.get("merge_commit") or "unknown"
+    commit = decision.get("merge_commit") or ""
+    return commit if re.fullmatch(r"[0-9a-fA-F]{4,64}", commit) else None
 
 
 def merge_fields(directory, commit):
@@ -2314,6 +2315,10 @@ def cmd_pr_move(a):
     dirty = git("status", "--porcelain", "--untracked-files=all", "--",
                 str(src.relative_to(REC))).stdout.strip()
     need(not dirty, f"{src.relative_to(REC)} has unrecorded changes; record them first:\n" + dirty)
+    if a.to == "merged":
+        commit = moved_merge_commit(number, a.message, src) or a.merge_commit
+        need(commit and re.fullmatch(r"[0-9a-fA-F]{4,64}", commit),
+             "a merge commit SHA is required in the move message, decision, or --merge-commit")
     target = REC / "pr" / a.to / src.name
     target.parent.mkdir(parents=True, exist_ok=True)
     event = None
@@ -2323,11 +2328,7 @@ def cmd_pr_move(a):
         if re.fullmatch(r"T\d{4}(?:\.\d+)*", task):
             directory = next((TASKS / "open").glob(f"{task}-*"), None)
             if directory:
-                commit = moved_merge_commit(number, a.message, src)
-                fields = merge_fields(src, commit)
-                if commit == "unknown":
-                    fields["notice_commit"] = request_merge(src)
-                event = write_event(directory, "merge", fields)
+                event = write_event(directory, "merge", merge_fields(src, commit))
     try:
         os.rename(src, target)
     except OSError:
@@ -2866,23 +2867,6 @@ def request_summary(state, directory):
 
 
 @record_cache
-def request_merge(d):
-    """Use pr's merge lookup: an explicit decision SHA, else the local main branch."""
-    pr = pr_tool()
-    decision = pr["decision"](d, fields=message_fields) or {}
-    if decision.get("merge_commit"):
-        return decision["merge_commit"]
-    repo = front_matter(d / "0001-request.md")[0].get("repo")
-    try:
-        checkout = repo_checkouts().get(repo)
-    except (OSError, SystemExit):
-        return "unknown"
-    if not checkout:
-        return "unknown"
-    return pr["merge_commit"](REC.parent / checkout, pr["MAIN"][repo], d.name[:6], decision) or "unknown"
-
-
-@record_cache
 def change_commit(base, path):
     fields = git("--literal-pathspecs", "log", "-1", "--format=%h %ct", f"{base}..HEAD",
                  "--", path, check=False).stdout.split()
@@ -3260,7 +3244,7 @@ def pending_done_merge(task, headers):
         return None
     header = added[0]
     number = header.parent.name[:6]
-    return header, moved_merge_commit(number, subject, header.parent)
+    return header, moved_merge_commit(number, subject, header.parent) or "unknown"
 
 
 def seed_activity():
@@ -3836,6 +3820,7 @@ def run_main():
     p = sub.add_parser("pr-move")
     p.add_argument("request")
     p.add_argument("to", choices=("merged", "closed"))
+    p.add_argument("--merge-commit", metavar="SHA", help="merge commit if absent from the message and decision")
     p.add_argument("-m", "--message", required=True)
     p.add_argument("--as", dest="as_", help="the writer's holder name, added to the message")
     p = sub.add_parser("record")
