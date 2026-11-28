@@ -710,7 +710,7 @@ else:
                 self.ptt("record", "-m", name, str(path), session=writer, env=env)
                 state = json.loads(self.ptt("status", "--json").stdout)
                 row, = (r for r in state["rows"] if r["item"] == "PR 1")
-                self.assertIsNone(row["since"])  # The message itself is unstamped.
+                self.assertEqual(row["since"], f"2020-05-{day}T00:00:00Z")
                 self.assertEqual(state["requests"][0]["since"], row["since"])
 
         def step():
@@ -1704,6 +1704,47 @@ else:
         check(stamp)
         run("git", "-C", self.rec, "commit", "-qm", "invalid date")
         check(None)
+
+    def test_record_stamps_new_request_messages_and_keeps_old_dates(self):
+        directory = self.rec / "pr/open/000001-probe"
+        directory.mkdir(parents=True)
+        request = directory / "0001-request.md"
+        original = b"---\nkind: request\ndate: 2019-10-21\n---\n"
+        request.write_bytes(original)
+        run("git", "-C", self.rec, "add", str(request))
+        run("git", "-C", self.rec, "commit", "-qm", "legacy request")
+
+        def check(expected):
+            state = json.loads(self.ptt("status", "--json").stdout)
+            row, = (r for r in state["rows"] if r["item"] == "PR 1")
+            self.assertEqual(row["since"], expected)
+            self.assertEqual(state["requests"][0]["since"], expected)
+
+        check(None)
+        review = directory / "0002-review.md"
+        draft = b"---\r\nkind: review\r\ndate: 2019-10-22\r\n---\r\ndate: keep body\r\n"
+        review.write_bytes(draft)
+        hook = self.rec / ".git/hooks/pre-commit"
+        hook.write_text("#!/bin/sh\nexit 1\n")
+        hook.chmod(0o755)
+        self.assertIn("nothing recorded", self.refused("record", "-m", "review", str(directory)))
+        self.assertEqual(review.read_bytes(), draft)
+        hook.unlink()
+        env = dict(os.environ, GIT_COMMITTER_DATE="2020-01-02T03:04:05+0300")
+        self.ptt("record", "-m", "review", str(directory), env=env)
+        stamp = "2020-01-02T00:04:05Z"
+        self.assertEqual(review.read_bytes(), draft.replace(b"2019-10-22", stamp.encode()))
+        self.assertEqual(request.read_bytes(), original)
+        check(stamp)
+        self.assertIn("nothing to record", self.ptt("record", "-m", "retry", str(review)).stdout)
+
+        self.ptt("pr-move", "1", "merged", "-m", "merge")
+        merged = self.rec / "pr/merged" / directory.name
+        self.assertEqual((merged / request.name).read_bytes(), original)
+        cleanup = merged / "0003-cleanup.md"
+        cleanup.write_text("---\ndate: 2099-01-01T00:00:00Z\n---\n")
+        self.ptt("record", "-m", "cleanup", str(cleanup), env=env)
+        self.assertEqual(cleanup.read_text(), f"---\ndate: {stamp}\n---\n")
 
     def test_status_readers_share_the_same_record_during_a_cache_miss(self):
         from concurrent.futures import ThreadPoolExecutor

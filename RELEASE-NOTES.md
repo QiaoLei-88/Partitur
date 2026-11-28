@@ -12,8 +12,9 @@
 
 - Status takes wait times from recorded UTC timestamps. A date-only or
   unstamped record shows no elapsed time (`since: null` in JSON), without
-  looking up the file's commit history. Request messages currently carry
-  only a calendar date, so request rows show no elapsed time.
+  looking up the file's commit history. `ptt record` now stamps new request
+  messages with the UTC recording time. An older request with only a
+  calendar date starts showing elapsed time when its next message is recorded.
 
 - The inbox and status show older notes without `from:` to their recipient.
   They no longer search commit subjects to infer the author.

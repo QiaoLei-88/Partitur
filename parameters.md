@@ -174,9 +174,11 @@ read receipt" means the step has no applicable inbox read marker.
 current step, in ISO 8601 (for example, `2026-11-22T09:30:00Z`). For a
 request it comes from the latest message and is also returned in
 `requests[].since`. Task and role events and request messages use `date:`.
-Request message templates currently record only a calendar date. When the
-latest message has a date-only `date:`, both `rows[].since` for that request
-and `requests[].since` are `null`, and the request row shows no elapsed time.
+`ptt record` sets `date:` to the UTC recording time on each new request
+message, including messages drafted with only a calendar date. Existing
+messages keep their dates. A request whose latest recorded message has
+only a calendar date has `null` in both `rows[].since` and `requests[].since`
+until its next message is recorded.
 A changed note records its holder in `from:` (`user` for an unbound writer)
 and resets `updated:` to the recording time. Only the author may edit it.
 A note without `from:` has an unknown author and is shown to its recipient.
