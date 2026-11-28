@@ -102,8 +102,12 @@ At the start of an integration session, read `<records>/handoff/integrator.md`.
    means recommending changes. Commits the review finds no reason to fold
    stay separate. A claim that each commit builds and passes on its own
    needs a run of each commit.
-5. Re-run verification when the change or its risk warrants it: for each run
-   `<records>/bin/test-run new <checkout at head>`, with commands,
+5. Rerun verification only for a stated reason. Identify it before the run
+   and record it in the review. The merge tree may differ from the tested
+   tree, a cited run may be missing, or a specific doubt may remain.
+   Run the narrowest checks that answer that
+   reason on the relevant tree. For each run use
+   `<records>/bin/test-run new <tested checkout>`, with commands,
    environment, logs, outputs, exit status, and passed/failed/skipped counts
    in it; build and run outside the reviewed checkout (e.g. in the run
    record); cite its id. Per acceptance criterion the request claims, say

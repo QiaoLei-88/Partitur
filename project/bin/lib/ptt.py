@@ -620,10 +620,13 @@ def queue_codex(sid, text):
     command = os.environ.get("PTT_CODEX_COMMAND", "codex")
     try:
         # Recording holds the records lock; bound how long a queue command can delay it.
+        timeout = float(os.environ.get("PTT_CODEX_QUEUE_TIMEOUT", "10"))
+        if not 0 < timeout < float("inf"):
+            raise ValueError("PTT_CODEX_QUEUE_TIMEOUT must be a finite positive number of seconds")
         result = subprocess.run([command, "queue", "--thread", sid, "--message", text],
                                 stdin=subprocess.DEVNULL, capture_output=True, text=True,
-                                errors="replace", timeout=10)
-    except (OSError, subprocess.SubprocessError) as err:
+                                errors="replace", timeout=timeout)
+    except (OSError, ValueError, OverflowError, subprocess.SubprocessError) as err:
         note(f"Codex queue to {sid} not confirmed: {err}; record kept")
         return False
     if result.returncode:

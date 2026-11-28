@@ -6,13 +6,15 @@ Run: python3 -m unittest discover -s tests   (from the repository root)
 import json
 import os
 import re
+import runpy
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
-from contextlib import redirect_stdout
+from contextlib import ExitStack, redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
 from types import SimpleNamespace
@@ -37,11 +39,15 @@ def run(*args, cwd=None, check=True, env=None, input=None):
 
 
 class Ptt(unittest.TestCase):
-    def setUp(self):
-        self.root = Path(tempfile.mkdtemp())
-        self.codex = self.root / "queue tools" / "codex"
-        self.codex.parent.mkdir()
-        self.codex.write_text("""#!/usr/bin/env python3
+    @classmethod
+    def setUpClass(cls):
+        template = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(template.cleanup)
+        cls.template = Path(template.name)
+        rec = cls.template / "workspace"
+        codex = cls.template / "queue tools" / "codex"
+        codex.parent.mkdir()
+        codex.write_text("""#!/usr/bin/env python3
 import json, sys, time
 from pathlib import Path
 root = Path(__file__).parent
@@ -55,23 +61,26 @@ else:
         print('queue rejected by test executable', file=sys.stderr)
     sys.exit(int(mode))
 """)
-        self.codex.chmod(0o755)
-        self.rec = self.root / "workspace"
-        (self.rec / "bin").mkdir(parents=True)
-        copy_tools(self.rec / "bin", "ptt", "pr")
-        (self.rec / "tasks").mkdir()
-        shutil.copy(HERE / "templates" / "charter.md", self.rec / "tasks" / "charter-template.md")
-        root = self.rec / "tasks" / "open" / "T0000-design"
+        codex.chmod(0o755)
+        (rec / "bin").mkdir(parents=True)
+        copy_tools(rec / "bin", "ptt", "pr")
+        (rec / "tasks").mkdir()
+        shutil.copy(HERE / "templates" / "charter.md", rec / "tasks" / "charter-template.md")
+        root = rec / "tasks" / "open" / "T0000-design"
         root.mkdir(parents=True)
         shutil.copy(HERE / "templates" / "root-charter.md", root / "charter.md")
-        run("git", "-C", str(self.rec), "init", "-q", "-b", "master")
-        run("git", "-C", str(self.rec), "config", "user.email", "t@example.org")
-        run("git", "-C", str(self.rec), "config", "user.name", "t")
-        run("git", "-C", str(self.rec), "add", "-A")
-        run("git", "-C", str(self.rec), "commit", "-qm", "init")
+        run("git", "-C", str(rec), "init", "-q", "-b", "master")
+        run("git", "-C", str(rec), "config", "user.email", "t@example.org")
+        run("git", "-C", str(rec), "config", "user.name", "t")
+        run("git", "-C", str(rec), "add", "-A")
+        run("git", "-C", str(rec), "commit", "-qm", "init")
 
-    def tearDown(self):
-        shutil.rmtree(self.root)
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root)
+        shutil.copytree(self.template, self.root, dirs_exist_ok=True)
+        self.rec = self.root / "workspace"
+        self.codex = self.root / "queue tools" / "codex"
 
     def env(self, base=None, session=None):
         """The environment of a session with the given ID (none by default)."""
@@ -81,13 +90,55 @@ else:
             env.pop(key, None)
         # Synthetic UUIDs must never reach the user's real Codex installation.
         env["PTT_CODEX_COMMAND"] = (base or {}).get("PTT_CODEX_COMMAND", str(self.codex))
+        env["PTT_CODEX_QUEUE_TIMEOUT"] = "1"
         if session:
             env["PTT_SESSION_ID"] = session
         return env
 
     def ptt(self, *args, check=True, env=None, session=None):
         env = self.env(env, session)
-        return run("python3", str(self.rec / "bin" / "ptt"), *args, check=check, env=env)
+        script = str(self.rec / "bin" / "ptt")
+        argv = [script, *map(os.fspath, args)]
+        # These cases exercise process identity, competing writers or lock ownership.
+        process_tests = {
+            "test_concurrent_take_has_one_winner", "test_concurrent_role_take_has_one_winner",
+            "test_take_and_cancel_race_stays_consistent", "test_record_alongside_task_changes",
+            "test_lock_of_a_dead_process_is_removed", "test_reused_process_number_does_not_keep_a_lock",
+            "test_lock_of_another_machine_is_removed_only_by_force", "test_broken_lock_is_removed_only_by_force",
+            "test_failed_record_leaves_nothing",
+        }
+        if os.environ.get("PARTITUR_TEST_SUBPROCESS") == "1" or self._testMethodName in process_tests:
+            return run("python3", *argv, check=check, env=env)
+
+        stdout, stderr = StringIO(), StringIO()
+        code = 0
+        with ExitStack() as restore:
+            restore.callback(os.chdir, os.getcwd())
+            restore.enter_context(patch.dict(os.environ, env, clear=True))
+            restore.enter_context(patch.object(sys, "argv", argv))
+            restore.enter_context(patch.object(sys, "path", [str(self.rec / "bin"), *sys.path[1:]]))
+            restore.enter_context(patch.dict(sys.path_importer_cache))
+            restore.enter_context(patch.object(sys, "dont_write_bytecode", True))
+            restore.enter_context(patch.dict(sys.modules))
+            sys.modules.pop("partitur_loader", None)  # import the loader from this fixture
+            restore.enter_context(patch.object(sys, "stdin", StringIO()))
+            restore.enter_context(redirect_stdout(stdout))
+            restore.enter_context(redirect_stderr(stderr))
+            try:
+                runpy.run_path(script, run_name="__main__")
+            except SystemExit as exit_:
+                if isinstance(exit_.code, int):
+                    code = exit_.code
+                elif exit_.code is not None:
+                    print(exit_.code, file=sys.stderr)
+                    code = 1
+            finally:
+                if sys.stderr is not stderr:  # quiet inbox redirects to /dev/null
+                    sys.stderr.close()
+        result = subprocess.CompletedProcess(["python3", *argv], code, stdout.getvalue(), stderr.getvalue())
+        if check and code:
+            raise AssertionError(f"{result.args} failed: {result.stderr}")
+        return result
 
     def fill(self, charter):
         charter.write_text(re.sub(r"\{\{[^}]*\}\}", "filled", charter.read_text()))
@@ -1685,7 +1736,6 @@ else:
         self.assertEqual(tool["record_text"](record), "new")
 
     def test_status_time_on_project_sized_records(self):
-        from statistics import median
         stamp = "2026-01-02T03:04:05Z"
 
         def event(d, number, kind, fields):
@@ -1724,19 +1774,23 @@ else:
         marks.mkdir()
         for n, name in enumerate(holders):
             (marks / name).write_text(before_notes if n % 2 else mark)
-        elapsed = []
-        for _ in range(3):
-            start = time.monotonic()
-            state = self.ptt("status", "--json")
-            elapsed.append(time.monotonic() - start)
-            report = json.loads(state.stdout)
-            self.assertEqual((len(report["tasks"]), len(report["requests"]), len(report["holders"])),
-                             (40, 60, 16))
-            self.assertEqual(sum(h["unseen"] for h in report["holders"]), 10)
-            self.assertEqual(sum(r["item"].startswith("note ") for r in report["rows"]), 20)
-        # Three fresh processes on the synthetic records: ~0.25 s median on the
-        # development machine. Allow 0.75 s for variation in CI and local storage.
-        self.assertLess(median(elapsed), 0.75, f"status wall seconds: {elapsed}")
+        main = load_tool(self.rec / "bin", "ptt")["main"]
+        output = StringIO()
+        with patch("sys.argv", ["ptt", "status", "--json"]), patch.dict(os.environ, self.env(), clear=True):
+            with patch.object(Path, "open", autospec=True, side_effect=Path.open) as reads, \
+                    patch("subprocess.Popen", wraps=subprocess.Popen) as processes, redirect_stdout(output):
+                main()
+
+        report = json.loads(output.getvalue())
+        self.assertEqual((len(report["tasks"]), len(report["requests"]), len(report["holders"])),
+                         (40, 60, 16))
+        self.assertEqual(sum(h["unseen"] for h in report["holders"]), 10)
+        self.assertEqual(sum(r["item"].startswith("note ") for r in report["rows"]), 20)
+        git_starts = sum(call.args[0][0] == "git" for call in processes.call_args_list)
+        record_reads = sum(self.rec in call.args[0].parents for call in reads.call_args_list)
+        # Counts for a cold status command on the fixed records above.
+        self.assertLessEqual(git_starts, 8)
+        self.assertLessEqual(record_reads, 392)
 
     def test_status_times_each_wait_from_its_record(self):
         def status(as_json):
@@ -3057,6 +3111,25 @@ else:
     def queue_calls(self):
         log = self.codex.parent / "calls.jsonl"
         return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+
+    def test_codex_queue_timeout_setting(self):
+        queue = load_tool(self.rec / "bin", "ptt")["queue_codex"]
+        key = "PTT_CODEX_QUEUE_TIMEOUT"
+        with patch.dict(os.environ), patch("subprocess.run") as command:
+            command.return_value.returncode = 0
+            os.environ.pop(key, None)
+            self.assertTrue(queue("target", "notice"))
+            self.assertEqual(command.call_args.kwargs["timeout"], 10)
+            os.environ[key] = "0.5"
+            self.assertTrue(queue("target", "notice"))
+            self.assertEqual(command.call_args.kwargs["timeout"], 0.5)
+            command.reset_mock()
+            for invalid in ("bad", "0", "-1", "nan", "inf"):
+                with self.subTest(invalid=invalid), patch("sys.stderr", new_callable=StringIO) as err:
+                    os.environ[key] = invalid
+                    self.assertFalse(queue("target", "notice"))
+                    self.assertIn("record kept", err.getvalue())
+            command.assert_not_called()
 
     def test_codex_queue_uses_uuid_configured_executable_and_default(self):
         sd = "00000000-0000-7000-8000-000000dddddd"

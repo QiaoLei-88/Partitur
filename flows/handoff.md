@@ -227,7 +227,7 @@ The inbox rules stay the one source of what is news:
    receive the notice when resumed: this deferred delivery is accepted
    *(Proposed, D20)*.
    `queued:` means accepted into the queue; delivery is unconfirmed.
-   A nonzero exit, missing executable, or ten-second timeout prints a
+   A nonzero exit, missing executable, or timeout (default ten seconds) prints a
    notice and a manual `carry:` line; the record stands. A timeout leaves
    acceptance unknown, so ptt does not retry. The local Codex installation
    must know the UUID; another machine or tool needs manual transfer.

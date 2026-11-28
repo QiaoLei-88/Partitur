@@ -41,8 +41,14 @@ selection that answers it.
 
 ## Whole suite through subprocesses
 
-Use the whole suite with real subprocesses for the following checks.
-The current `Ptt` command helper already starts a fresh process per call.
+By default the `Ptt` helper runs the installed entry script as a fresh
+module inside the test runner. Lock and concurrency cases still start
+separate processes. For the following checks, run all ordinary command
+calls through subprocesses too:
+
+```sh
+PARTITUR_TEST_SUBPROCESS=1 python3 -m unittest discover -s tests
+```
 
 - Before each release.
 - When 64 commits have passed on `master` since the last such run. The
