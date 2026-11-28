@@ -303,6 +303,38 @@ else:
                 if command == ["inbox", "--quiet"]:
                     self.assertEqual(bool(result.stdout), session == "W")
 
+    def test_writing_commands_share_one_post_commit_diff(self):
+        def measured(args, session, validation):
+            trace = self.root / (args[0] + ".trace")
+            env = dict(self.env(session=session), GIT_TRACE2_EVENT=str(trace))
+            result = run(sys.executable, self.rec / "bin/ptt", *args, env=env)
+            events = [json.loads(line) for line in trace.read_text().splitlines()]
+            kinds = [e["name"] for e in events if e["event"] == "cmd_name"]
+            # Git 2.28 calls its automatic maintenance child gc.
+            kinds = ["maintenance" if k == "gc" else k for k in kinds]
+            required = ["rev-parse", *validation, "add", "diff", "commit", "maintenance", "diff-tree"]
+            self.assertEqual(kinds, required)
+            self.assertEqual(sum(e["event"] == "start" for e in events), len(required))
+            return result.stdout.strip()
+
+        designer = self.ptt("take", "designer", session="D").stdout.strip()
+        integrator = self.ptt("take", "integrator", session="I").stdout.strip()
+        number = self.task("probe", designer, kind="worker")
+        worker = measured(["take", number], "W", [])
+        status = self.rec / "tasks/open/T0001-probe/status.md"
+        status.write_text(status.read_text() + "\nUpdate.\n")
+        measured(["record", "--as", worker, "-m", "update", str(status)], "W", ["cat-file", "status"])
+        pins = self.request_pins()
+        req = self.rec / "pr/open/000001-probe"
+        req.mkdir(parents=True)
+        (req / "0001-request.md").write_text(
+            f"---\nkind: request\nsession: {worker}\ntask: {number}\n{pins}\n---\n")
+        self.ptt("record", "--as", worker, "-m", "request", str(req), session="W")
+        measured(["pr-move", "1", "merged", "--as", integrator, "-m", "pr 000001: merged as cafe1234"],
+                 "I", ["status", "ls-files"])
+        self.ptt("done", number, "--as", worker, session="W")
+        measured(["close", number, "--as", designer], "D", ["status", "ls-files"])
+
     def test_single_whoami_reads_only_live_task_histories(self):
         self.designer()
         archived = self.rec / "tasks/done/T0001-finished"
