@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Status readers can discover a change token through `ptt status --json`
+  (`status_token_path`) and read one small file to decide when to refresh.
+  See “Project status” in `parameters.md` for the read order and heartbeat.
+
 - Status takes wait times from recorded UTC timestamps. A date-only or
   unstamped record shows no elapsed time (`since: null` in JSON), without
   looking up the file's commit history. Request messages currently carry
