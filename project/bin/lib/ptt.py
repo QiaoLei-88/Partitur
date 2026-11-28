@@ -2053,7 +2053,7 @@ def cmd_record(a):
         need(not moved, f"{p.relative_to(REC)}: {number} is now {moved[0].relative_to(REC)} "
              "(moved by a decision); write there instead, and remove this stray copy" if moved
              else "")
-    notes = check_record_paths(paths)
+    stamped = check_record_paths(paths)
     originals = {}
 
     def undo():
@@ -2061,7 +2061,7 @@ def cmd_record(a):
             path.write_bytes(original)
 
     def prepare():
-        for path, content in notes.items():
+        for path, content in stamped.items():
             originals[path] = path.read_bytes()
             path.write_bytes(content)
 
@@ -2219,7 +2219,7 @@ def check_review_messages(directory, changes):
 
 
 def check_record_paths(paths):
-    """Validate changed request messages and note recipients before recording."""
+    """Validate the selected records and prepare timestamped file contents."""
     rel = [str(p.relative_to(REC)) for p in paths]
     entries = iter(git("status", "-z", "--porcelain", "--untracked-files=all", "--",
                        *rel).stdout.split("\0"))
@@ -2230,15 +2230,22 @@ def check_record_paths(paths):
         if e[:1] in ("R", "C"):
             sources[e[3:]] = next(entries)    # validate the original note's author
     requests = {}
+    stamped = {}
     for f in files:
         path = Path(f)
-        if len(path.parts) == 4 and path.parts[:2] == ("pr", "open") and (REC / path).is_file():
+        if len(path.parts) != 4 or path.parts[0] != "pr" or not (REC / path).is_file():
+            continue
+        if path.parts[1] == "open":
             requests.setdefault(path.parent, set()).add(path.name)
+        pr = pr_tool()
+        if (path.parts[1] in pr["STATES"] and pr["REQUEST"].fullmatch(path.parent.name)
+                and pr["MESSAGE"].fullmatch(path.name) and not in_head(REC / path)):
+            need(not (REC / path).is_symlink(), f"{f}: a request message must be a regular file")
+            stamped[REC / path] = stamped_request_message(REC / path)
     for directory, changes in requests.items():
         check_review_messages(directory, changes)
     places = {t[1]: t[0] for t in all_tasks()}
     known = {n for n, place in places.items() if place == "open"} | {"integrator"}
-    notes = {}
     for f in sorted(set(files)):
         parts = Path(f).parts
         if len(parts) != 3 or parts[:2] != ("handoff", "notes") or parts[2] == ".gitkeep" \
@@ -2247,7 +2254,7 @@ def check_record_paths(paths):
         need(not (REC / f).is_symlink(), f"{f}: a note must be a regular file")
         to = note_recipient(REC / f)
         if to in known:
-            notes[REC / f] = stamped_note(REC / f, sources.get(f, f))
+            stamped[REC / f] = stamped_note(REC / f, sources.get(f, f))
             continue
         lines = (REC / f).read_text().splitlines()
         why = (f"`to: {front_matter(REC / f)[0]['to']}` names a task that is "
@@ -2259,7 +2266,22 @@ def check_record_paths(paths):
                else "no front matter")
         die(f"{f}: {why}; nothing recorded. A note begins with front matter naming its "
             f"recipient (designer, integrator, or an open task's ID such as T0007):\n{NOTE_HEADER}")
-    return notes
+    return stamped
+
+
+def stamped_request_message(path):
+    """Stamp only the new message's header, preserving its body and line endings."""
+    content = path.read_bytes()
+    lines = content.splitlines(keepends=True)
+    newline = b"\r\n" if lines and lines[0].endswith(b"\r\n") else b"\n"
+    date_line = b"date: " + record_time().encode() + newline
+    if not lines or lines[0].rstrip(b"\r\n") != b"---":
+        return b"---" + newline + date_line + b"---" + newline + content
+    end = next((i for i in range(1, len(lines)) if lines[i].rstrip(b"\r\n") == b"---"), None)
+    need(end is not None, f"{path.name}: request message front matter needs a closing ---")
+    header = [line for line in lines[:end]
+              if b":" not in line or line.partition(b":")[0].strip() != b"date"]
+    return b"".join(header + [date_line] + lines[end:])
 
 
 def stamped_note(path, source):
