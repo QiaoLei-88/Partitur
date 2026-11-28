@@ -990,7 +990,9 @@ class RunGc(unittest.TestCase):
         self.assertEqual(list(scratch.iterdir()), [])
 
 
-class InstallProject(unittest.TestCase):
+class InstallProjectCase(unittest.TestCase):
+    """A temporary project and home for testing the installer."""
+
     def setUp(self):
         self.root = Path(tempfile.mkdtemp())
         self.home = Path(tempfile.mkdtemp())
@@ -1010,6 +1012,28 @@ class InstallProject(unittest.TestCase):
         where = [] if cwd else [str(self.root)]
         return run("python3", str(INSTALL), "--tool", tool, "--scope", "project",
                    *where, *extra, check=check, env=self.env, cwd=cwd)
+
+    def partitur_clone(self, name="partitur"):
+        """A committed copy of Partitur, to install from and then change."""
+        clone = self.home / name
+        shutil.copytree(HERE, clone, symlinks=True,
+                        ignore=shutil.ignore_patterns(".git", "__pycache__"))
+        for args in (["init", "-q", "-b", "master"], ["add", "-A"],
+                     ["-c", "user.name=t", "-c", "user.email=t@x", "commit", "-qm", "v1"]):
+            git(clone, *args)
+        return clone
+
+    def commit_clone(self, clone, message):
+        git(clone, "add", "-A")
+        git(clone, "-c", "user.name=t", "-c", "user.email=t@x", "commit", "-qm", message)
+
+    def install_from(self, clone, *extra, check=True, tool="claude"):
+        return run("python3", str(clone / "bin" / "install"), "--tool", tool, "--scope",
+                   "project", str(self.root), *extra, check=check, env=self.env)
+
+
+class InstalledTools(InstallProjectCase):
+    """Installed ptt and pr commands and their prompt hook entry points."""
 
     def test_creates_layout(self):
         out = self.install("--name", "Demo", "--records", "ws", "--repo", "code:code:master").stdout
@@ -1052,6 +1076,125 @@ class InstallProject(unittest.TestCase):
                          sorted(p.name for p in (PROJECT_BIN / "lib").glob("*.py")))
         self.assertEqual(list(self.root.rglob("__pycache__")), [])
 
+    def test_prompt_hook_merged_kept_and_removed(self):
+        settings = self.root / ".claude" / "settings.json"
+        settings.parent.mkdir()
+        mine = {"type": "command", "command": "echo mine"}
+        settings.write_text(json.dumps({"permissions": {"allow": ["Bash(ls)"]},
+                                        "hooks": {"UserPromptSubmit": [{"hooks": [mine]}]}}))
+        clone = self.partitur_clone()
+        out = self.install_from(clone).stdout
+        self.assertRegex(out, r"merged\s+\.claude/settings\.json")
+        data = json.loads(settings.read_text())
+        self.assertEqual(data["permissions"], {"allow": ["Bash(ls)"]})
+        hooks = [h for e in data["hooks"]["UserPromptSubmit"] for h in e["hooks"]]
+        self.assertIn(mine, hooks)
+        self.assertIn('"$CLAUDE_PROJECT_DIR"/workspace/bin/ptt inbox --quiet',
+                      [h["command"] for h in hooks])
+        self.assertRegex(self.install_from(clone).stdout, r"kept\s+\.claude/settings\.json")
+        out = self.install_from(clone, "--uninstall").stdout
+        self.assertRegex(out, r"removed\s+\.claude/settings\.json")
+        data = json.loads(settings.read_text())
+        self.assertEqual(data["hooks"]["UserPromptSubmit"], [{"hooks": [mine]}])
+
+    def test_prompt_hook_alone_is_removed_with_its_file(self):
+        clone = self.partitur_clone()
+        self.install_from(clone)
+        settings = self.root / ".claude" / "settings.json"
+        self.assertIn("ptt inbox --quiet", settings.read_text())
+        self.install_from(clone, "--uninstall")
+        self.assertFalse(settings.exists())
+
+    def test_codex_hook_installs_runs_and_uninstalls(self):
+        moved = self.root.with_name(self.root.name + " space's $project")
+        self.root.rename(moved)
+        self.root = moved
+        clone = self.partitur_clone()
+        self.install_from(clone, "--records", "records", tool="codex")
+        settings = self.root / ".codex" / "hooks.json"
+        command = json.loads(settings.read_text())["hooks"]["UserPromptSubmit"][0]["hooks"][0]["command"]
+        rec = self.root / "records"
+        git(rec, "config", "user.name", "t")
+        git(rec, "config", "user.email", "t@x")
+        ptt = ["python3", str(rec / "bin" / "ptt")]
+        env = dict(self.env, CODEX_THREAD_ID="codex-A")
+        holder = run(*ptt, "take", "integrator", env=env).stdout.strip()
+        run(*ptt, "free", "integrator", "--as", "user", "--reason", "test", env=self.env)
+        event = json.dumps(dict(hook_event_name="UserPromptSubmit", session_id="codex-A"))
+        result = subprocess.run(["sh", "-c", command], input=event, cwd=self.home,
+                                capture_output=True, text=True, env=self.env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"{holder} was freed", result.stdout)
+        out = self.install_from(clone, "--records", "records", tool="codex").stdout
+        self.assertRegex(out, r"kept\s+\.codex/hooks\.json")
+        self.assertIn("review/trust", (self.root / "partitur-install-report.md").read_text())
+        self.install_from(clone, "--records", "records", "--uninstall", tool="codex")
+        self.assertFalse(settings.exists())
+        self.assertFalse((self.root / ".claude").exists())
+
+    def test_update_adds_codex_hook_to_previous_install(self):
+        clone = self.partitur_clone()
+        ptt = clone / "project" / "bin" / "lib" / "ptt.py"
+        current = ptt.read_text()
+        ptt.write_text(current.replace("read_hook_session", "previous_hook_session"))
+        self.commit_clone(clone, "before Codex hooks")
+        self.install_from(clone, tool="all")
+        settings = self.root / ".codex" / "hooks.json"
+        self.assertFalse(settings.exists())
+        claude = (self.root / ".claude" / "settings.json").read_bytes()
+        ptt.write_text(current)
+        self.commit_clone(clone, "Codex hooks")
+        self.install_from(clone, "--update", tool="all")
+        self.assertTrue(settings.is_file())
+        self.assertEqual((self.root / ".claude" / "settings.json").read_bytes(), claude)
+        self.install_from(clone, "--uninstall", tool="all")
+        self.assertFalse(settings.exists())
+
+    def test_antigravity_side_and_its_named_hook(self):
+        """--tool agy: the shared entry and skills, and a named PreInvocation
+        hook that runs from .agents/ and answers in JSON; other named hooks
+        stay, a changed one is kept, and an empty file goes."""
+        hooks = self.root / ".agents/hooks.json"
+        hooks.parent.mkdir()
+        hooks.write_text(json.dumps({"mine": {"Stop": [{"command": "true"}]}}))
+        out = self.install(tool="agy").stdout
+        self.assertIn("tools      Antigravity (--tool)", out)
+        self.assertRegex(out, r"merged\s+\.agents/hooks\.json\s+\(Partitur's prompt hook\)")
+        self.assertEqual(os.readlink(self.root / "AGENTS.md"), "workspace/PROJECT-RULES.md")
+        self.assertFalse((self.root / "CLAUDE.md").exists())
+        self.assertTrue((self.root / ".agents/skills/ptt-take/SKILL.md").is_file())
+        self.assertTrue((self.root / ".agents/skills/partitur/SKILL.md").is_file())
+        data = json.loads(hooks.read_text())
+        self.assertEqual(data["mine"], {"Stop": [{"command": "true"}]})
+        self.assertEqual(data["partitur-inbox"], {"PreInvocation": [
+            {"type": "command", "command": "../workspace/bin/ptt inbox --quiet --hook"}]})
+        self.assertIn("Antigravity: start `agy` once in the workspace root and trust",
+                      (self.root / "partitur-install-report.md").read_text())
+        event = json.dumps(dict(hookEventName="PreInvocation", conversationId="A",
+                                invocationNum=0))
+        answer = run("sh", "-c", data["partitur-inbox"]["PreInvocation"][0]["command"],
+                     cwd=hooks.parent, env=self.env, input=event)
+        self.assertEqual((answer.returncode, answer.stdout), (0, "{}\n"))
+        self.assertRegex(self.install(tool="agy").stdout,
+                         r"kept\s+\.agents/hooks\.json\s+\(Partitur's prompt hook\)")
+        data["partitur-inbox"]["PreInvocation"][0]["timeout"] = 5
+        hooks.write_text(json.dumps(data))
+        out = self.install("--uninstall", tool="agy").stdout
+        self.assertRegex(out, r"modified\s+\.agents/hooks\.json")
+        self.assertFalse((self.root / "AGENTS.md").exists())
+        self.assertIn("partitur-inbox", json.loads(hooks.read_text()))
+        del data["partitur-inbox"]["PreInvocation"][0]["timeout"]
+        hooks.write_text(json.dumps(data))
+        self.install(tool="agy")
+        self.install("--uninstall", tool="agy")
+        self.assertEqual(json.loads(hooks.read_text()), {"mine": {"Stop": [{"command": "true"}]}})
+        self.install(tool="agy")
+        hooks.write_text(json.dumps({"partitur-inbox": data["partitur-inbox"]}))
+        self.install("--uninstall", tool="agy")
+        self.assertFalse((self.root / ".agents").exists())
+
+
+class InstallProject(InstallProjectCase):
     def test_one_tool_only(self):
         self.install(tool="codex")
         self.assertTrue((self.root / "AGENTS.md").is_symlink())
@@ -1146,24 +1289,6 @@ class InstallProject(unittest.TestCase):
         self.assertTrue(text.startswith("# My project\n\nOur own rules.\n\n<!-- partitur rules begin"))
         self.assertIn("- keep units SI", text)
         self.assertRegex(self.install().stdout, r"kept\s+workspace/PROJECT-RULES.md")
-
-    def partitur_clone(self, name="partitur"):
-        """A committed copy of Partitur, to install from and then change."""
-        clone = self.home / name
-        shutil.copytree(HERE, clone, symlinks=True,
-                        ignore=shutil.ignore_patterns(".git", "__pycache__"))
-        for args in (["init", "-q", "-b", "master"], ["add", "-A"],
-                     ["-c", "user.name=t", "-c", "user.email=t@x", "commit", "-qm", "v1"]):
-            git(clone, *args)
-        return clone
-
-    def commit_clone(self, clone, message):
-        git(clone, "add", "-A")
-        git(clone, "-c", "user.name=t", "-c", "user.email=t@x", "commit", "-qm", message)
-
-    def install_from(self, clone, *extra, check=True, tool="claude"):
-        return run("python3", str(clone / "bin" / "install"), "--tool", tool, "--scope",
-                   "project", str(self.root), *extra, check=check, env=self.env)
 
     def test_release_tag_reused_without_writing_even_git_metadata(self):
         seed = self.partitur_clone()
@@ -2351,62 +2476,6 @@ class InstallProject(unittest.TestCase):
         self.assertFalse((ws / "skills/ptt-take").exists())
         self.assertIn("# mine", done.read_text())
 
-    def test_prompt_hook_merged_kept_and_removed(self):
-        settings = self.root / ".claude" / "settings.json"
-        settings.parent.mkdir()
-        mine = {"type": "command", "command": "echo mine"}
-        settings.write_text(json.dumps({"permissions": {"allow": ["Bash(ls)"]},
-                                        "hooks": {"UserPromptSubmit": [{"hooks": [mine]}]}}))
-        clone = self.partitur_clone()
-        out = self.install_from(clone).stdout
-        self.assertRegex(out, r"merged\s+\.claude/settings\.json")
-        data = json.loads(settings.read_text())
-        self.assertEqual(data["permissions"], {"allow": ["Bash(ls)"]})
-        hooks = [h for e in data["hooks"]["UserPromptSubmit"] for h in e["hooks"]]
-        self.assertIn(mine, hooks)
-        self.assertIn('"$CLAUDE_PROJECT_DIR"/workspace/bin/ptt inbox --quiet',
-                      [h["command"] for h in hooks])
-        self.assertRegex(self.install_from(clone).stdout, r"kept\s+\.claude/settings\.json")
-        out = self.install_from(clone, "--uninstall").stdout
-        self.assertRegex(out, r"removed\s+\.claude/settings\.json")
-        data = json.loads(settings.read_text())
-        self.assertEqual(data["hooks"]["UserPromptSubmit"], [{"hooks": [mine]}])
-
-    def test_prompt_hook_alone_is_removed_with_its_file(self):
-        clone = self.partitur_clone()
-        self.install_from(clone)
-        settings = self.root / ".claude" / "settings.json"
-        self.assertIn("ptt inbox --quiet", settings.read_text())
-        self.install_from(clone, "--uninstall")
-        self.assertFalse(settings.exists())
-
-    def test_codex_hook_installs_runs_and_uninstalls(self):
-        moved = self.root.with_name(self.root.name + " space's $project")
-        self.root.rename(moved)
-        self.root = moved
-        clone = self.partitur_clone()
-        self.install_from(clone, "--records", "records", tool="codex")
-        settings = self.root / ".codex" / "hooks.json"
-        command = json.loads(settings.read_text())["hooks"]["UserPromptSubmit"][0]["hooks"][0]["command"]
-        rec = self.root / "records"
-        git(rec, "config", "user.name", "t")
-        git(rec, "config", "user.email", "t@x")
-        ptt = ["python3", str(rec / "bin" / "ptt")]
-        env = dict(self.env, CODEX_THREAD_ID="codex-A")
-        holder = run(*ptt, "take", "integrator", env=env).stdout.strip()
-        run(*ptt, "free", "integrator", "--as", "user", "--reason", "test", env=self.env)
-        event = json.dumps(dict(hook_event_name="UserPromptSubmit", session_id="codex-A"))
-        result = subprocess.run(["sh", "-c", command], input=event, cwd=self.home,
-                                capture_output=True, text=True, env=self.env)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn(f"{holder} was freed", result.stdout)
-        out = self.install_from(clone, "--records", "records", tool="codex").stdout
-        self.assertRegex(out, r"kept\s+\.codex/hooks\.json")
-        self.assertIn("review/trust", (self.root / "partitur-install-report.md").read_text())
-        self.install_from(clone, "--records", "records", "--uninstall", tool="codex")
-        self.assertFalse(settings.exists())
-        self.assertFalse((self.root / ".claude").exists())
-
     def test_hooks_keep_user_config_on_update_and_uninstall(self):
         clone = self.partitur_clone()
         for tool, rel in (("claude", ".claude/settings.json"), ("codex", ".codex/hooks.json")):
@@ -2454,24 +2523,6 @@ class InstallProject(unittest.TestCase):
                     self.assertEqual(settings.read_text(), value)
                     self.assertIn("not merged", self.install("--uninstall", tool=tool).stdout)
                     self.assertEqual(settings.read_text(), value)
-
-    def test_update_adds_codex_hook_to_previous_install(self):
-        clone = self.partitur_clone()
-        ptt = clone / "project" / "bin" / "lib" / "ptt.py"
-        current = ptt.read_text()
-        ptt.write_text(current.replace("read_hook_session", "previous_hook_session"))
-        self.commit_clone(clone, "before Codex hooks")
-        self.install_from(clone, tool="all")
-        settings = self.root / ".codex" / "hooks.json"
-        self.assertFalse(settings.exists())
-        claude = (self.root / ".claude" / "settings.json").read_bytes()
-        ptt.write_text(current)
-        self.commit_clone(clone, "Codex hooks")
-        self.install_from(clone, "--update", tool="all")
-        self.assertTrue(settings.is_file())
-        self.assertEqual((self.root / ".claude" / "settings.json").read_bytes(), claude)
-        self.install_from(clone, "--uninstall", tool="all")
-        self.assertFalse(settings.exists())
 
     def test_uninstall_without_stamp(self):
         r = self.install("--uninstall", check=False)
@@ -2577,49 +2628,6 @@ class InstallProject(unittest.TestCase):
         self.assertEqual(r.returncode, 2)
         self.assertIn("--scope user", r.stdout)
         self.assertEqual(sorted(p.name for p in self.root.iterdir()), ["code"])
-
-    def test_antigravity_side_and_its_named_hook(self):
-        """--tool agy: the shared entry and skills, and a named PreInvocation
-        hook that runs from .agents/ and answers in JSON; other named hooks
-        stay, a changed one is kept, and an empty file goes."""
-        hooks = self.root / ".agents/hooks.json"
-        hooks.parent.mkdir()
-        hooks.write_text(json.dumps({"mine": {"Stop": [{"command": "true"}]}}))
-        out = self.install(tool="agy").stdout
-        self.assertIn("tools      Antigravity (--tool)", out)
-        self.assertRegex(out, r"merged\s+\.agents/hooks\.json\s+\(Partitur's prompt hook\)")
-        self.assertEqual(os.readlink(self.root / "AGENTS.md"), "workspace/PROJECT-RULES.md")
-        self.assertFalse((self.root / "CLAUDE.md").exists())
-        self.assertTrue((self.root / ".agents/skills/ptt-take/SKILL.md").is_file())
-        self.assertTrue((self.root / ".agents/skills/partitur/SKILL.md").is_file())
-        data = json.loads(hooks.read_text())
-        self.assertEqual(data["mine"], {"Stop": [{"command": "true"}]})
-        self.assertEqual(data["partitur-inbox"], {"PreInvocation": [
-            {"type": "command", "command": "../workspace/bin/ptt inbox --quiet --hook"}]})
-        self.assertIn("Antigravity: start `agy` once in the workspace root and trust",
-                      (self.root / "partitur-install-report.md").read_text())
-        event = json.dumps(dict(hookEventName="PreInvocation", conversationId="A",
-                                invocationNum=0))
-        answer = run("sh", "-c", data["partitur-inbox"]["PreInvocation"][0]["command"],
-                     cwd=hooks.parent, env=self.env, input=event)
-        self.assertEqual((answer.returncode, answer.stdout), (0, "{}\n"))
-        self.assertRegex(self.install(tool="agy").stdout,
-                         r"kept\s+\.agents/hooks\.json\s+\(Partitur's prompt hook\)")
-        data["partitur-inbox"]["PreInvocation"][0]["timeout"] = 5
-        hooks.write_text(json.dumps(data))
-        out = self.install("--uninstall", tool="agy").stdout
-        self.assertRegex(out, r"modified\s+\.agents/hooks\.json")
-        self.assertFalse((self.root / "AGENTS.md").exists())
-        self.assertIn("partitur-inbox", json.loads(hooks.read_text()))
-        del data["partitur-inbox"]["PreInvocation"][0]["timeout"]
-        hooks.write_text(json.dumps(data))
-        self.install(tool="agy")
-        self.install("--uninstall", tool="agy")
-        self.assertEqual(json.loads(hooks.read_text()), {"mine": {"Stop": [{"command": "true"}]}})
-        self.install(tool="agy")
-        hooks.write_text(json.dumps({"partitur-inbox": data["partitur-inbox"]}))
-        self.install("--uninstall", tool="agy")
-        self.assertFalse((self.root / ".agents").exists())
 
     def test_invalid_named_hooks_file_left_alone(self):
         hooks = self.root / ".agents/hooks.json"

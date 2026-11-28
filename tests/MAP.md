@@ -9,12 +9,12 @@ whole suite. Paths are relative to the checkout.
 | Changed path | Tests |
 | --- | --- |
 | Any change | `test_repo.Repo` |
-| `project/bin/ptt`, `project/bin/lib/ptt.py` | `test_ptt.Ptt`, `test_tools.RunGc`, `test_tools.Workspace` |
-| `project/bin/pr`, `project/bin/lib/pr.py` | `test_ptt.Ptt`, `test_tools.Workspace`, `test_tools.RunGc`, `test_tools.BytecodeCache` |
+| `project/bin/ptt`, `project/bin/lib/ptt.py` | `test_ptt.Ptt`, `test_ptt.Holding`, `test_ptt.Tasks`, `test_ptt.Requests`, `test_ptt.Record`, `test_ptt.Reading`, `test_ptt.Seed`, `test_tools.RunGc`, `test_tools.Workspace` |
+| `project/bin/pr`, `project/bin/lib/pr.py` | `test_ptt.Ptt`, `test_ptt.Holding`, `test_ptt.Tasks`, `test_ptt.Requests`, `test_ptt.Record`, `test_ptt.Reading`, `test_ptt.Seed`, `test_tools.Workspace`, `test_tools.RunGc`, `test_tools.BytecodeCache` |
 | `project/bin/test-run`, `project/bin/lib/test-run.py` | `test_tools.RunGc`, `test_tools.Workspace` |
 | `project/bin/lib/partitur_loader.py`, `tests/support.py` | Whole suite |
-| `templates/` | `test_ptt.Ptt`, `test_tools.RunGc`, `test_tools.Workspace`, `test_tools.InstallProject`, `test_tools.InstallUser` |
-| `bin/install`, `bin/bootstrap`, `SKILL.md`, `RELEASE-NOTES.md`, other files under `project/` (including `project/skills/`) | `test_tools.InstallProject`, `test_tools.InstallUser` |
+| `templates/` | `test_ptt.Ptt`, `test_ptt.Holding`, `test_ptt.Tasks`, `test_ptt.Requests`, `test_ptt.Record`, `test_ptt.Reading`, `test_ptt.Seed`, `test_tools.RunGc`, `test_tools.Workspace`, `test_tools.InstallProject`, `test_tools.InstalledTools`, `test_tools.InstallUser` |
+| `bin/install`, `bin/bootstrap`, `SKILL.md`, `RELEASE-NOTES.md`, other files under `project/` (including `project/skills/`) | `test_tools.InstallProject`, `test_tools.InstalledTools`, `test_tools.InstallUser` |
 | Other root `*.md`, `flows/`, `roles/`, `tests/MAP.md` | First row only |
 | `tests/test_*.py` | Changed test classes, or their module when changes are shared across classes |
 
@@ -41,7 +41,7 @@ selection that answers it.
 
 ## Whole suite through subprocesses
 
-By default the `Ptt` helper runs the installed entry script as a fresh
+By default the `PttCase.ptt` helper runs the installed entry script as a fresh
 module inside the test runner. Lock and concurrency cases still start
 separate processes. For the following checks, run all ordinary command
 calls through subprocesses too:
