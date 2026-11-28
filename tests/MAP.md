@@ -22,15 +22,25 @@ An unlisted path calls for the whole suite. Run the union once.
 | `project/bin/lib/partitur_loader.py`, `tests/support.py` | Whole suite |
 | `templates/` | `test_ptt.Ptt`, `test_ptt.Holding`, `test_ptt.Tasks`, `test_ptt.Requests`, `test_ptt.Record`, `test_ptt.Reading`, `test_ptt.Seed`, `test_tools.RunGc`, `test_tools.Workspace`, `test_tools.InstallProject`, `test_tools.InstalledTools`, `test_tools.InstallUser` |
 | `bin/install`, `bin/bootstrap`, `SKILL.md`, `RELEASE-NOTES.md`, `project/` | `test_tools.InstallProject`, `test_tools.InstalledTools`, `test_tools.InstallUser` |
-| `*.md`, `flows/`, `roles/`, `tests/MAP.md` | First row only |
+| `*.md`, `flows/`, `roles/`, `tests/MAP.md`, `tests/select` | First row only |
 | `tests/test_*.py` | Changed test classes, or their module for shared changes |
 
-From the checkout root, pass the selected names to unittest with
-`PYTHONPATH=tests`. For example, a change to `project/bin/test-run` runs:
+From the checkout root, stage the change and run `tests/select`. It reads
+the map and changed files from the Git index. It prints whitespace-separated
+unittest arguments, or `discover -s tests` for the whole suite. With an
+empty diff it prints the first row. Check selection succeeds before running
+the tests and committing:
 
 ```sh
-PYTHONPATH=tests python3 -m unittest test_repo.Repo test_tools.RunGc test_tools.Workspace
+if selected=$(tests/select) && PYTHONPATH=tests python3 -m unittest $selected; then
+    git commit
+fi
 ```
+
+Run the tests against the staged contents when the working copy differs.
+For changes confined to test methods, the selector names their classes.
+Shared test code selects its module. Renames include both paths, and
+removing a test module selects discovery against the remaining tree.
 
 ## At a request and at review
 
@@ -41,10 +51,11 @@ python3 -m unittest discover -s tests
 ```
 
 This run includes installation tests that exercise the installed tools.
-For a reply, select tests for the paths changed since the cited run and
-cite both runs. At review, give a reason for a rerun, such as a different
-merge tree, missing evidence, or a specific doubt, and run the smallest
-selection that answers it.
+For a reply, run `tests/select <tested-commit>` in the clean checkout
+to select paths changed since the cited run. Cite both runs. At review,
+give a reason for a rerun, such as a different merge tree, missing
+evidence, or a specific doubt, and run the smallest selection that
+answers it.
 
 ## Whole suite through subprocesses
 

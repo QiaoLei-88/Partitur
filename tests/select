@@ -1,0 +1,110 @@
+#!/usr/bin/env python3
+"""Print unittest arguments for the changes between a commit and the Git index."""
+import argparse
+import ast
+from fnmatch import fnmatchcase
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parent.parent
+WHOLE = "Whole suite"
+MODULE = "Changed test classes, or their module for shared changes"
+
+
+def git(*args):
+    return subprocess.check_output(["git", *args], cwd=ROOT)
+
+
+def cells(value, pattern):
+    """Read a comma-separated list of Markdown code spans."""
+    if not re.fullmatch(rf"`{pattern}`(?:, `{pattern}`)*", value):
+        raise ValueError(f"invalid tests/MAP.md cell: {value}")
+    return re.findall(r"`([^`]+)`", value)
+
+
+def read_map():
+    lines = git("show", ":tests/MAP.md").decode().splitlines()
+    start = lines.index("| Changed path | Tests |") + 2
+    rows = []
+    for line in lines[start:]:
+        if not line.startswith("|"):
+            break
+        paths, tests = (cell.strip() for cell in line.strip("|").split("|"))
+        patterns = [paths] if paths == "Any change" else cells(paths, r"[^`|]+?")
+        if tests in (WHOLE, MODULE):
+            names = tests
+        else:
+            names = [] if tests == "First row only" else cells(tests, r"test_\w+\.\w+")
+        rows.append((patterns, names))
+    if not rows or rows[0][0] != ["Any change"] or not rows[0][1] or isinstance(rows[0][1], str):
+        raise ValueError("tests/MAP.md needs an initial Any change row with test classes")
+    return rows
+
+
+def matches(path, pattern):
+    if pattern.endswith("/"):
+        return path.startswith(pattern)
+    directory, _, name = pattern.rpartition("/")
+    parent, _, filename = path.rpartition("/")
+    return directory == parent and fnmatchcase(filename, name)
+
+
+def test_structure(source):
+    """Separate test methods from shared code, including inter-class fixtures."""
+    tree = ast.parse(source)
+    methods = {}
+    for cls in tree.body:
+        if isinstance(cls, ast.ClassDef):
+            tests = [node for node in cls.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                     and node.name.startswith("test_")]
+            methods[cls.name] = [ast.dump(node) for node in tests]
+            cls.body = [node for node in cls.body if node not in tests]
+    return ast.dump(tree), methods
+
+
+def changed_tests(path, status, base):
+    module = Path(path).stem
+    if status != "M":
+        return [module]
+    before, old = test_structure(git("show", f"{base}:{path}"))
+    after, new = test_structure(git("show", f":{path}"))
+    if before == after:
+        classes = [name for name in new if old[name] != new[name]]
+        if classes and all(new[name] for name in classes):
+            return [f"{module}.{name}" for name in classes]
+    return [module]
+
+
+def select(base):
+    rows = read_map()
+    selected = dict.fromkeys(rows[0][1])
+    changes = git("diff", "--cached", "--no-renames", "--name-status", "-z", base, "--").split(b"\0")[:-1]
+    for status, raw_path in zip(changes[::2], changes[1::2]):
+        path = os.fsdecode(raw_path)
+        selection = next((names for patterns, names in rows[1:]
+                          if any(matches(path, pattern) for pattern in patterns)), WHOLE)
+        if selection == WHOLE:
+            return ["discover", "-s", "tests"]
+        if selection == MODULE:
+            if status == b"D" or not Path(path).stem.isidentifier():
+                return ["discover", "-s", "tests"]
+            selection = changed_tests(path, status.decode(), base)
+        selected.update(dict.fromkeys(selection))
+    # A changed module can also contain a class selected by a production path.
+    return [name for name in selected if "." not in name or name.split(".")[0] not in selected]
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("base", nargs="?", default="HEAD", help="comparison commit (default: HEAD)")
+    args = parser.parse_args()
+    try:
+        if args.base.startswith("-"):
+            parser.error("expected a comparison commit, got an option")
+        base = git("rev-parse", "--verify", args.base + "^{commit}").decode().strip()
+        print(" ".join(select(base)))
+    except (ValueError, SyntaxError, subprocess.CalledProcessError) as error:
+        sys.exit(f"tests/select: {error}")

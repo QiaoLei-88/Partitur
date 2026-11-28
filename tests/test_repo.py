@@ -7,6 +7,7 @@ public clone skips that check.
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -57,6 +58,58 @@ class Repo(unittest.TestCase):
         modules = [*tools.rglob("*.py"), *tools.iterdir(), *(ROOT / "bin").iterdir()]
         expected = {p.relative_to(ROOT).as_posix() for p in modules if p.is_file()}
         self.assertFalse(expected - paths, sorted(expected - paths))
+
+    def test_select_reads_the_index_and_includes_both_paths_of_a_rename(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            def git(*args):
+                return subprocess.check_output(["git", "-C", root, *args], text=True)
+            def selection(*args):
+                return subprocess.check_output([root / "tests/select", *args], text=True).split()
+
+            git("init", "-q")
+            (root / "tests").mkdir()
+            for name in ("MAP.md", "select"):
+                shutil.copy(ROOT / "tests" / name, root / "tests" / name)
+            request = root / "project/bin/lib/ptt_requests.py"
+            request.parent.mkdir(parents=True)
+            request.write_text("# requests\n")
+            test = root / "tests/test_pair.py"
+            original = ("class One:\n    def test_one(self):\n        pass\n\n"
+                        "class Two:\n    def test_two(self):\n        pass\n")
+            test.write_text(original)
+            git("add", ".")
+            git("-c", "user.name=test", "-c", "user.email=test@example.org",
+                "commit", "-qm", "base")
+            self.assertEqual(selection(), ["test_repo.Repo"])
+            request.write_text("# changed\n")
+            test.write_text(original.replace("pass", "return", 1))
+            git("add", ".")
+            test.write_text("invalid unstaged syntax!")
+            (root / "tests/MAP.md").write_text("unstaged map")
+            self.assertEqual(selection(), ["test_repo.Repo", "test_ptt.Requests", "test_ptt.Ptt",
+                                           "test_pair.One"])
+            test.write_text("import unittest\n" + original)
+            git("add", "tests/test_pair.py")
+            self.assertEqual(selection(), ["test_repo.Repo", "test_ptt.Requests", "test_ptt.Ptt",
+                                           "test_pair"])
+            git("mv", str(request), str(request.with_name("ptt_seed.py")))
+            self.assertEqual(selection(), ["test_repo.Repo", "test_ptt.Requests", "test_ptt.Ptt",
+                                           "test_ptt.Seed", "test_pair"])
+            git("-c", "user.name=test", "-c", "user.email=test@example.org",
+                "commit", "-qm", "move")
+            self.assertEqual(selection(), ["test_repo.Repo"])
+            self.assertIn("test_ptt.Requests", selection("HEAD^"))
+            bad_base = subprocess.run([root / "tests/select", "--", "--help"], capture_output=True)
+            self.assertNotEqual(bad_base.returncode, 0)
+            self.assertEqual(bad_base.stdout, b"")
+            odd_name = root / "tests/test_two words.py"
+            odd_name.touch()
+            git("add", str(odd_name))
+            self.assertEqual(selection(), ["discover", "-s", "tests"])
+            git("restore", "--staged", "--", str(odd_name))
+            git("rm", "tests/test_pair.py")
+            self.assertEqual(selection(), ["discover", "-s", "tests"])
 
     def test_tests_ignore_a_calling_gits_repository(self):
         # git rebase --exec and hooks export GIT_DIR; the tests' own git
