@@ -6,13 +6,15 @@ Run: python3 -m unittest discover -s tests   (from the repository root)
 import json
 import os
 import re
+import runpy
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
-from contextlib import redirect_stdout
+from contextlib import ExitStack, redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
 from types import SimpleNamespace
@@ -95,7 +97,48 @@ else:
 
     def ptt(self, *args, check=True, env=None, session=None):
         env = self.env(env, session)
-        return run("python3", str(self.rec / "bin" / "ptt"), *args, check=check, env=env)
+        script = str(self.rec / "bin" / "ptt")
+        argv = [script, *map(os.fspath, args)]
+        # These cases exercise process identity, competing writers or lock ownership.
+        process_tests = {
+            "test_concurrent_take_has_one_winner", "test_concurrent_role_take_has_one_winner",
+            "test_take_and_cancel_race_stays_consistent", "test_record_alongside_task_changes",
+            "test_lock_of_a_dead_process_is_removed", "test_reused_process_number_does_not_keep_a_lock",
+            "test_lock_of_another_machine_is_removed_only_by_force", "test_broken_lock_is_removed_only_by_force",
+            "test_failed_record_leaves_nothing",
+        }
+        if os.environ.get("PARTITUR_TEST_SUBPROCESS") == "1" or self._testMethodName in process_tests:
+            return run("python3", *argv, check=check, env=env)
+
+        stdout, stderr = StringIO(), StringIO()
+        code = 0
+        with ExitStack() as restore:
+            restore.callback(os.chdir, os.getcwd())
+            restore.enter_context(patch.dict(os.environ, env, clear=True))
+            restore.enter_context(patch.object(sys, "argv", argv))
+            restore.enter_context(patch.object(sys, "path", [str(self.rec / "bin"), *sys.path[1:]]))
+            restore.enter_context(patch.dict(sys.path_importer_cache))
+            restore.enter_context(patch.object(sys, "dont_write_bytecode", True))
+            restore.enter_context(patch.dict(sys.modules))
+            sys.modules.pop("partitur_loader", None)  # import the loader from this fixture
+            restore.enter_context(patch.object(sys, "stdin", StringIO()))
+            restore.enter_context(redirect_stdout(stdout))
+            restore.enter_context(redirect_stderr(stderr))
+            try:
+                runpy.run_path(script, run_name="__main__")
+            except SystemExit as exit_:
+                if isinstance(exit_.code, int):
+                    code = exit_.code
+                elif exit_.code is not None:
+                    print(exit_.code, file=sys.stderr)
+                    code = 1
+            finally:
+                if sys.stderr is not stderr:  # quiet inbox redirects to /dev/null
+                    sys.stderr.close()
+        result = subprocess.CompletedProcess(["python3", *argv], code, stdout.getvalue(), stderr.getvalue())
+        if check and code:
+            raise AssertionError(f"{result.args} failed: {result.stderr}")
+        return result
 
     def fill(self, charter):
         charter.write_text(re.sub(r"\{\{[^}]*\}\}", "filled", charter.read_text()))
