@@ -20,7 +20,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from support import copy_tools, load_tool
+from support import PROJECT_BIN, copy_tools, load_tool
 
 HERE = Path(__file__).resolve().parent.parent
 
@@ -685,9 +685,19 @@ else:
         run("git", "-C", str(self.rec), "update-ref", "-d", "refs/heads/master")
         r = self.ptt("record", "-m", "first record", str(self.rec))
         head = run("git", "-C", str(self.rec), "rev-parse", "--short", "HEAD").stdout.strip()
-        self.assertEqual(r.stderr, f"recorded {head}: A bin/lib/partitur_loader.py, "
-                         "A bin/lib/pr.py, A bin/lib/ptt.py, A bin/pr, A bin/ptt, "
-                         "A tasks/charter-template.md, A tasks/open/T0000-design/charter.md\n")
+        paths = sorted([
+            *(f"bin/lib/{p.name}" for p in (PROJECT_BIN / "lib").glob("*.py")),
+            "bin/pr",
+            "bin/ptt",
+            "tasks/charter-template.md",
+            "tasks/open/T0000-design/charter.md",
+        ])
+        committed = run("git", "-C", str(self.rec), "ls-tree", "-r", "--name-only", "HEAD")
+        self.assertEqual(committed.stdout.splitlines(), paths)
+        listed = [f"A {path}" for path in paths[:10]]
+        if len(paths) > 10:
+            listed.append(f"... ({len(paths)} files total)")
+        self.assertEqual(r.stderr, f"recorded {head}: {', '.join(listed)}\n")
 
     def test_record_report_failure_keeps_committed_files(self):
         ptt = load_tool(self.rec / "bin", "ptt")
