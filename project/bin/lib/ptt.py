@@ -527,6 +527,59 @@ def record_activity(message, changes, stamp):
             (git_dir() / "ptt-task-write" / name).unlink(missing_ok=True)
 
 
+def cleanup_receipts(changes):
+    pending = git_dir() / "ptt-pending-cleanup"
+    for line in changes:
+        status, *paths = line.split("\t")
+        if status == "D":
+            continue
+        parts = paths[-1].split("/")
+        if len(parts) != 4 or parts[0] != "pr" or parts[1] not in ("closed", "merged"):
+            continue
+        _, state, directory, filename = parts
+        if not pr_tool()["REQUEST"].fullmatch(directory):
+            continue
+        receipt = pending / directory[:6]
+        if filename == "0001-request.md" and (status == "A" or status.startswith("R")):
+            pending.mkdir(exist_ok=True)
+            write_status_marker(receipt, state + "/" + directory + "\n")
+        elif re.fullmatch(r"\d{4}-cleanup\.md", filename):
+            if front_matter(REC / paths[-1])[0].get("complete") == "yes":
+                receipt.unlink(missing_ok=True)
+
+
+def seed_pending_cleanup():
+    marker = git_dir() / "ptt-seeded-pending-cleanup"
+    if marker.exists():
+        return
+    pending = git_dir() / "ptt-pending-cleanup"
+    pending.mkdir(exist_ok=True)
+    pr = pr_tool()
+    root = REC / "pr"
+    legacy = []
+    for state, directory in pr["requests"](root, ("merged", "closed")):
+        cleanups = sorted(directory.glob("[0-9][0-9][0-9][0-9]-cleanup.md"))
+        complete = front_matter(cleanups[-1])[0].get("complete") if cleanups else "no"
+        if complete == "yes":
+            continue
+        if complete is None:
+            legacy.append((state, directory))
+        else:
+            write_status_marker(pending / directory.name[:6], f"{state}/{directory.name}\n")
+    if legacy:
+        cleared = set()
+        if (root / "repos").is_file():
+            repo_checkouts()
+            rows, actions = pr["gc_plan"](root, 0)
+            active = {number for number, _ in actions}
+            cleared = {number for number, _, _, _, outcome in rows
+                       if outcome == "nothing left to remove" and number not in active}
+        for state, directory in legacy:
+            if directory.name[:6] not in cleared:
+                write_status_marker(pending / directory.name[:6], f"{state}/{directory.name}\n")
+    write_status_marker(marker, "1\n")
+
+
 def record(message, add=(), remove=(), created=(), undo=None, prepare=None, activity=True, inbox_for=None, ending=None):
     """Commit exactly `add` and `remove` (paths in the working tree, files or
     directories) as one commit, leaving everything else staged alone. The
@@ -580,6 +633,7 @@ def record(message, add=(), remove=(), created=(), undo=None, prepare=None, acti
         write_holder_or_task_marker("ptt-inbox-base", inbox_for, full)
     changes = git("diff-tree", "--root", "--no-commit-id", "--name-status", "-r", "-M",
                   commit).stdout.splitlines()
+    cleanup_receipts(changes)
     if activity:
         record_activity(message, changes, stamp)
     listed = [line.replace("\t", " ", 1).replace("\t", " -> ") for line in changes[:10]]
@@ -3095,6 +3149,7 @@ def cmd_seed_live(a):
     seed_inbox_bases()
     seed_ready_waits()
     seed_endings()
+    seed_pending_cleanup()
     marker = git_dir() / "ptt-seeded-task-merges"
     if marker.is_file():
         return

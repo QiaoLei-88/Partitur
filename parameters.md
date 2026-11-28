@@ -61,6 +61,7 @@ Changing one of these means changing the tools or skills that use it.
 | Recovery tags | `recovery/<reason>/<branch, / as ->`, then `-2`, `-3` | C8 |
 | Archive tags | `archive/pr-NNNNNN` | C11 |
 | Merge message | `Merge <branch> (pr NNNNNN)` | C18 |
+| Pending request cleanup | `<records>/.git/ptt-pending-cleanup/<request number>` holds the decided request path until a recorded cleanup has `complete: yes`, including a cleanup with no commands to run. A missing set means pending cleanup is unknown. An update checks legacy cleanup messages without an explicit outcome against the cleanup plan once. |
 | Cleanup cooldown | 14 days after the decision (`bin/pr gc --days N` overrides) | C11 |
 | Authorization words | `AtE`, `AtEiYA` | A2, A3 |
 | Skills | `ptt-take`, `ptt-resume`, `ptt-leave`, `ptt-whoami`, `ptt-status`, `ptt-inbox`, `ptt-mktask`, `ptt-done`, `ptt-close`; `ptt-pr-submit`, `ptt-pr-draft-reply`, `ptt-pr-reply`, `ptt-pr-review`, `ptt-pr-cleanup`; `ptt-disk` | G1, C1 |

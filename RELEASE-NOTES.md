@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Moving a decided request marks its cleanup as pending. The cleanup
+  receipt clears that reminder when the approved work is complete,
+  including when there was nothing left to remove.
+
 - Closing, cancelling or leaving a hold records its end in a seven-day
   journal. Updates initialize the journal from recent endings.
 

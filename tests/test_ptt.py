@@ -328,6 +328,27 @@ else:
         self.assertIn("pr 000001: submit (by track-T0001)", log)
         self.assertIn("pr 000001: merged (by integrator-1)", log)
 
+    def test_pending_cleanup_tracks_move_partial_completion_and_upgrade(self):
+        pins = self.request_pins()
+        directory = self.rec / "pr/open/000001-probe"
+        directory.mkdir(parents=True)
+        (directory / "0001-request.md").write_text(f"---\n{pins}\n---\n")
+        self.ptt("record", "-m", "submit", str(directory))
+        self.ptt("pr-move", "1", "closed", "-m", "withdrawn")
+        pending = self.rec / ".git/ptt-pending-cleanup/000001"
+        self.assertEqual(pending.read_text(), "closed/000001-probe\n")
+        pending.unlink()
+        self.ptt("seed-live")
+        self.assertEqual(pending.read_text(), "closed/000001-probe\n")
+        directory = self.rec / "pr/closed/000001-probe"
+        for name, complete in (("0002-cleanup.md", "no"), ("0003-cleanup.md", "yes")):
+            path = directory / name
+            path.write_text(f"---\nkind: cleanup\ncomplete: {complete}\n---\n")
+            self.ptt("record", "-m", "cleanup", str(path))
+            self.assertEqual(pending.exists(), complete == "no")
+        self.ptt("seed-live")
+        self.assertFalse(pending.exists())
+
     def test_task_merge_event_and_legacy_backfill(self):
         designer = self.designer()
         number = self.task("probe", designer)
