@@ -1685,7 +1685,6 @@ else:
         self.assertEqual(tool["record_text"](record), "new")
 
     def test_status_time_on_project_sized_records(self):
-        from statistics import median
         stamp = "2026-01-02T03:04:05Z"
 
         def event(d, number, kind, fields):
@@ -1724,19 +1723,23 @@ else:
         marks.mkdir()
         for n, name in enumerate(holders):
             (marks / name).write_text(before_notes if n % 2 else mark)
-        elapsed = []
-        for _ in range(3):
-            start = time.monotonic()
-            state = self.ptt("status", "--json")
-            elapsed.append(time.monotonic() - start)
-            report = json.loads(state.stdout)
-            self.assertEqual((len(report["tasks"]), len(report["requests"]), len(report["holders"])),
-                             (40, 60, 16))
-            self.assertEqual(sum(h["unseen"] for h in report["holders"]), 10)
-            self.assertEqual(sum(r["item"].startswith("note ") for r in report["rows"]), 20)
-        # Three fresh processes on the synthetic records: ~0.25 s median on the
-        # development machine. Allow 0.75 s for variation in CI and local storage.
-        self.assertLess(median(elapsed), 0.75, f"status wall seconds: {elapsed}")
+        main = load_tool(self.rec / "bin", "ptt")["main"]
+        output = StringIO()
+        with patch("sys.argv", ["ptt", "status", "--json"]), patch.dict(os.environ, self.env(), clear=True):
+            with patch.object(Path, "open", autospec=True, side_effect=Path.open) as reads, \
+                    patch("subprocess.Popen", wraps=subprocess.Popen) as processes, redirect_stdout(output):
+                main()
+
+        report = json.loads(output.getvalue())
+        self.assertEqual((len(report["tasks"]), len(report["requests"]), len(report["holders"])),
+                         (40, 60, 16))
+        self.assertEqual(sum(h["unseen"] for h in report["holders"]), 10)
+        self.assertEqual(sum(r["item"].startswith("note ") for r in report["rows"]), 20)
+        git_starts = sum(call.args[0][0] == "git" for call in processes.call_args_list)
+        record_reads = sum(self.rec in call.args[0].parents for call in reads.call_args_list)
+        # Counts for a cold status command on the fixed records above.
+        self.assertLessEqual(git_starts, 8)
+        self.assertLessEqual(record_reads, 392)
 
     def test_status_times_each_wait_from_its_record(self):
         def status(as_json):
