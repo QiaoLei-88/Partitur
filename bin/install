@@ -163,8 +163,6 @@ import atexit
 import fcntl
 from datetime import datetime, timezone
 import hashlib
-import importlib.machinery
-import importlib.util
 import json
 import os
 import re
@@ -830,6 +828,7 @@ def project_plan(a, tools, repos, name, src, quiet=False, clone=None):
     # ptt's code: in bin/lib/ since the tools' code is cached, before that the script.
     ptt_code = src.read("project/bin/lib/ptt.py" if src.has("project/bin/lib/ptt.py")
                         else "project/bin/ptt")
+    inbox_code = plan.get(f"{R}/bin/lib/ptt_reading.py", {}).get("data", ptt_code)
     add(f"{R}/tasks/charter-template.md", "maintained", src.read("templates/charter.md"))
     skills = src.names("project/skills")
     for skill in skills:
@@ -853,7 +852,7 @@ def project_plan(a, tools, repos, name, src, quiet=False, clone=None):
                             dict(kind="link", target=clone or str(HERE)))
         elif not quiet and tool == next(t for t in tools if TOOLS[t]["workspace"] == tool_dir):
             print(f"skipped    {tool_dir}/skills/partitur (linked for the user already)")
-        if tool == "claude" and b"def cmd_inbox" in ptt_code:
+        if tool == "claude" and b"def cmd_inbox" in inbox_code:
             hook = {"hooks": [{"type": "command",
                                "command": f'"$CLAUDE_PROJECT_DIR"/{R}/bin/ptt inbox --quiet'}]}
             add(TOOLS["claude"]["hook"], "hook", json.dumps(hook))
@@ -879,9 +878,10 @@ def records_lock(rec):
                        capture_output=True, text=True)
     gitdir = (rec / r.stdout.strip()).resolve()
     sys.dont_write_bytecode = True        # no __pycache__ among the files install ships
-    loader = importlib.machinery.SourceFileLoader("ptt", str(HERE / "project/bin/lib/ptt.py"))
-    ptt = importlib.util.module_from_spec(importlib.util.spec_from_loader("ptt", loader))
-    loader.exec_module(ptt)
+    lib = str(HERE / "project/bin/lib")
+    sys.path.insert(0, lib)
+    import partitur_loader
+    ptt = partitur_loader.load("ptt", lib)
     atexit.register(ptt.release_dir, ptt.acquire(gitdir))
     f = open(gitdir / "ptt.lock", "w")
     fcntl.flock(f, fcntl.LOCK_EX)
