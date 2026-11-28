@@ -1709,7 +1709,7 @@ else:
                 item = f"T{int(task[1:])} (PR {last} merged as {commit})"
                 before = markers()
                 row = self.status_row(item, "write the done report", worker, False)
-                self.assertIsNone(row["since"])  # A request's opening stamp cannot date its merge.
+                self.assertEqual(row["since"], stamp)  # The merge event carries its own time.
                 self.assertEqual(row["carry_command"], dict(tool=tool, text=command))
                 self.assertEqual(before, markers())
                 run(*cli, "inbox", env=env)

@@ -144,14 +144,11 @@ records; a missing completion marker retries the migration.
 
 A held task with a merged request and no open request has one
 `write the done report` row until a done report follows its latest merge.
-The item names the task, the last request moved to `pr/merged` and its
-code merge commit (from the move subject or the decision's `merge_commit`,
-otherwise `unknown`). The holder is the actor and `since` is `null`
-because the move has no timestamp of its own. Reading the merge notice
-clears Carry and leaves the row visible. Closing a request without merging
-or merging a request with `task: none` starts no wait. Status reads the merged request headers
-once. For each eligible task with merges, one path-limited query finds
-the newest addition among its merged headers and last done event.
+The item names the task, request and code merge commit from the last
+task-local merge event. A new merge starts its own recorded wait;
+a backfilled merge has no known start. Reading the merge notice clears
+Carry. An open request hides the done-report wait. A done event after
+the merge ends it, including after reopening the task.
 
 `rows[].detail` is null unless a row describes a cleanup or review decision.
 Use `ptt status --cleanup` (also with `--json`) for the whole status

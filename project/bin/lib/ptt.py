@@ -1042,6 +1042,12 @@ def raw_info(task):
                         sessions=[])
             if k == "close":
                 info["close_event"] = e["path"]
+        if k == "merge":
+            info["pending_merge"] = e
+        elif k == "done":
+            info["pending_merge"] = None
+        if "ready_since" in e:
+            info["ready_start"] = e["path"]
         if k in ("release", "leave"):
             info["ready_changes"] = {e["path"]: set(info["depends"])}
     return info
@@ -1554,30 +1560,8 @@ def subtree(name):
     return [i for i in infos() if i["number"].startswith(n + ".")]
 
 
-def recent_task_times():
-    """Find recently changed task directories for the inactivity check."""
-    log = git("log", "-32", "--first-parent", "--no-renames", "--name-status", "-z",
-              "--format=%x00%ct %P", check=False).stdout
-    directories = {}
-    tokens = iter(log.split("\0"))
-    for token in tokens:
-        if not token:
-            header = next(tokens, "").split()
-            if not header or len(header) > 2:
-                break
-            stamp = int(header[0])
-            continue
-        path = next(tokens)  # the status token is followed by its path
-        parts = path.split("/", 3)
-        if len(parts) == 4 and parts[0] == "tasks":
-            directories.setdefault("/".join(parts[:3]), stamp)
-    return directories
-
-
-def last_record(i):
-    out = git("log", "-1", "--format=%ct", "--", str(i["dir"].relative_to(REC)),
-              check=False).stdout.strip()
-    return int(out) if out else None
+def last_record(task):
+    return marker_time("ptt-task-write", task["dir"].name)
 
 
 def inactive_step(holder, last, now):
@@ -1586,14 +1570,14 @@ def inactive_step(holder, last, now):
         return f"no record from {holder} for {days} days"
 
 
-def supervision_items(i, now, latest=None):
+def supervision_items(i, now):
     if not i["holder"]:
         return
     if i["leave_request"]:
         yield "leave request", f"{i['holder']} asks to leave", i["leave_request"]["path"]
     if i["done"]:
         yield "done report", f"{i['holder']} reports done", i["done"]["path"]
-    step = inactive_step(i["holder"], latest if latest is not None else last_record(i), now)
+    step = inactive_step(i["holder"], last_record(i), now)
     if step:
         yield "holder inactive", step, None
 
@@ -3290,11 +3274,10 @@ def ready_event(changes, close_events):
     return start
 
 
-def waiting_rows(tasks, requests, directory_times=None):
+def waiting_rows(tasks, requests):
     """Actionable steps. The event key matches the inbox item across directory moves."""
     now = time.time()
     by_number = {i["number"]: i["holder"] for i in tasks}
-    close_events = {i["number"]: i["close_event"] for i in tasks if i["close_event"]}
     integrator = role_state("integrator")[0]
 
     def row(item, step, actor, path=None, event=None, report=None, detail=None, review_detail=None):
@@ -3324,37 +3307,33 @@ def waiting_rows(tasks, requests, directory_times=None):
                           report=(integrator, kind))
                 break
 
-    merged = merged_task_requests(tasks, requests)
+    open_task_requests = {r["task"] for _, r in requests}
     for i in tasks:
         number, holder, directory = i["number"], i["holder"], i["dir"].name
         tag = short_task(number)
-        latest = (directory_times or {}).get(str(i["dir"].relative_to(REC)))
-        for kind, step, path in supervision_items(i, now, latest):
+        for kind, step, path in supervision_items(i, now):
             event = ("tasks", directory, path.name) if path else None
             yield row(f"{tag} {kind}", step, supervisor(number) or "user", path, event,
                       report=(holder, kind) if path else None)
         if i["state"] == "ready":
             yield row(tag, f"ready to take ({i['slug']})", "user",
-                      ready_event(i["ready_changes"], close_events))
+                      i.get("ready_start"))
         if not holder:
             continue
-        headers = merged.get(tid(number))
-        if headers and (pending := pending_done_merge(i, headers)):
-            header, commit = pending
-            request = header.parent.name
-            item = f"{tag} (PR {int(request[:6])} merged as {commit})"
-            yield row(item, "write the done report", holder, header, ("pr", request, header.name))
+        event = i.get("pending_merge")
+        if event and tid(number) not in open_task_requests:
+            request = event["request_dir"]
+            item = f"{tag} (PR {int(event['request'])} merged as {event['merge_commit']})"
+            yield row(item, "write the done report", holder, event["path"], ("pr", request, "0001-request.md"))
         for f in i["amended"]:
             detail = f"amended since your take: {f}; read it with `ptt show {tid(number)}`"
             yield row(f"{tag} amendment {int(f[:4])}", "awaiting adoption", holder, i["dir"] / f,
                       ("tasks", directory, f), detail=detail)
 
-    for area, _, f in sorted(tree("HEAD")):
-        if area != "notes":
-            continue
-        path = REC / "handoff" / "notes" / f
-        if not path.is_file():
-            continue
+    notes = REC / "handoff/notes"
+    files = sorted(p for p in notes.iterdir() if p.name != ".gitkeep" and p.is_file()) if notes.is_dir() else []
+    for path in committed_fields(files):
+        f = path.name
         to = note_recipient(path) or ROOT
         if to == "integrator":
             name, held = integrator, ("role", "integrator")
@@ -3413,25 +3392,45 @@ def status_holders(tasks):
     return holders, unread
 
 
-@record_cache
-def changed_record_paths():
-    return set(git("diff-index", "--name-only", "-z", "--no-renames", "HEAD",
-                   "--", "tasks", "roles", "handoff/notes", "pr/open").stdout.split("\0"))
+def committed_fields(paths):
+    """Read just these committed blobs together. Worktree edits cannot forge a wait."""
+    from io import BytesIO
+    result = {}
+    batch = []
+    for path in dict.fromkeys(paths):
+        rel = str(path.relative_to(REC))
+        if "\n" in rel:
+            # Git 2.28 batch mode delimits input paths with newlines.
+            blob = git("show", "HEAD:" + rel, check=False)
+            if not blob.returncode:
+                result[path] = parse_front_matter(blob.stdout)[0]
+        else:
+            batch.append((path, rel))
+    if batch:
+        specs = b"".join(os.fsencode("HEAD:" + rel) + b"\n" for _, rel in batch)
+        data = BytesIO(subprocess.check_output(["git", "-C", str(REC), "cat-file", "--batch"],
+                                               input=specs))
+        for path, _ in batch:
+            header = data.readline()
+            if header.endswith(b" missing\n"):
+                continue
+            _, kind, size = header.split()
+            blob = data.read(int(size))
+            data.read(1)
+            if kind == b"blob":
+                result[path] = parse_front_matter(blob.decode())[0]
+    return result
 
 
-def record_since(path):
-    rel = str(path.relative_to(REC))
-    key, place = tree_key(rel)
-    if key[0] == "pr" and place == "merged":
-        return None  # The request header dates its opening, not its move.
-    if tree("HEAD").get(key, (None,))[0] != place:
+def record_since(path, fields=None):
+    if fields is None:
+        fields = committed_fields([path]).get(path, {})
+    if fields.get("event") == "merge" and fields.get("seeded") == "yes":
         return None
-    # A pending edit may remove or forge the recorded timestamp.
-    if rel in changed_record_paths():
-        fields = parse_front_matter(git("show", f"HEAD:{rel}").stdout)[0]
+    if path.parent == REC / "handoff/notes":
+        stamp = fields.get("updated", "")
     else:
-        fields = front_matter(path)[0]
-    stamp = fields.get("updated" if key[0] == "notes" else "date", "")
+        stamp = fields.get("ready_since", fields.get("date", ""))
     if re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", stamp):
         try:
             datetime.fromisoformat(stamp[:-1])
@@ -3441,11 +3440,8 @@ def record_since(path):
 
 
 def records_status():
-    with ThreadPoolExecutor(max_workers=1) as reader:
-        history = reader.submit(recent_task_times)
-        tasks, requests = infos(), open_requests()
-        holders, unread = status_holders(tasks)
-        directory_times = history.result()
+    tasks, requests = infos(), open_requests()
+    holders, unread = status_holders(tasks)
     marked = handovers({h["name"]: h["session_id"] for h in holders})
     for h in holders:
         stamp = marked.get(h["name"])
@@ -3453,11 +3449,12 @@ def records_status():
                          if stamp else None)
     by_name = {h["name"]: h for h in holders}
     rows = []
-    since = {}
-    for r in waiting_rows(tasks, requests, directory_times):
+    waiting = list(waiting_rows(tasks, requests))
+    paths = {r["path"] for r in waiting if r["path"]}
+    fields = committed_fields(sorted(paths))
+    since = {path: record_since(path, fields.get(path, {})) for path in paths}
+    for r in waiting:
         path = r["path"]
-        if path and path not in since:
-            since[path] = record_since(path)
         actor, event = r["actor"], r["event"]
         seen = event not in unread[actor] if actor in unread and event else None
         carry = carry_command = None
