@@ -104,14 +104,12 @@ A held task with a merged request and no open request has one
 `write the done report` row until a done report follows its latest merge.
 The item names the task, the last request moved to `pr/merged` and its
 code merge commit (from the move subject or the decision's `merge_commit`,
-otherwise `unknown`). The holder is the actor and `since` is the UTC time
-the move was recorded. Reading the merge notice clears Carry and leaves
-the row visible. Closing a request without merging or merging a request
-with `task: none` starts no wait. Status reads the merged request headers
+otherwise `unknown`). The holder is the actor and `since` is `null`
+because the move has no timestamp of its own. Reading the merge notice
+clears Carry and leaves the row visible. Closing a request without merging
+or merging a request with `task: none` starts no wait. Status reads the merged request headers
 once. For each eligible task with merges, one path-limited query finds
-the newest addition among its merged headers and last done event. Older
-moves can need one more lookup for their time. This lookup reads no code
-repository history.
+the newest addition among its merged headers and last done event.
 
 `rows[].detail` is null unless a row describes a cleanup or review decision.
 A cleanup row names the run creator (including an ended holder), gives the
@@ -151,16 +149,19 @@ read receipt" means the step has no applicable inbox read marker.
 
 `rows[].since` is the UTC time of the records event that started the
 current step, in ISO 8601 (for example, `2026-11-22T09:30:00Z`). For a
-request it is the commit of the latest message, also returned in
-`requests[].since`. New task and role events store the UTC timestamp in `date:`.
+request it comes from the latest message and is also returned in
+`requests[].since`. Task and role events and request messages use `date:`.
+Request message templates currently record only a calendar date. When the
+latest message has a date-only `date:`, both `rows[].since` for that request
+and `requests[].since` are `null`, and the request row shows no elapsed time.
 A changed note records its holder in `from:` (`user` for an unbound writer)
 and resets `updated:` to the recording time. Only the author may edit it.
-Status uses the Git commit time for older date-only events and notes without
-`updated:`. A
-ready task waits from release or return by its holder, or from the closure
-or dependency amendment that made it eligible. A missing event or a file
-with no recorded commit gives `null`. Inactivity
-alone has no event. The terminal appends the elapsed time for a known
+A note without `from:` has an unknown author and is shown to its recipient.
+Status reads the stamp from the recorded version of the file. An absent,
+date-only, or invalid stamp gives `null`, as does an unrecorded file.
+A ready task waits from release or return by its holder, or from the closure
+or dependency amendment that made it eligible. Inactivity alone has no
+event. The terminal appends the elapsed time for a known
 start, in whole minutes, hours or days (for example, `for 2h`).
 
 ## Project choices with a default

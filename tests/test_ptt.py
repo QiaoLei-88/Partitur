@@ -659,7 +659,7 @@ else:
                 self.ptt("record", "-m", name, str(path), session=writer, env=env)
                 state = json.loads(self.ptt("status", "--json").stdout)
                 row, = (r for r in state["rows"] if r["item"] == "PR 1")
-                self.assertEqual(row["since"], f"2020-05-{day}T00:00:00Z")
+                self.assertIsNone(row["since"])  # The message itself is unstamped.
                 self.assertEqual(state["requests"][0]["since"], row["since"])
 
         def step():
@@ -1276,6 +1276,21 @@ else:
                  session="I")
         self.assertNotIn("to-integrator", self.ptt("inbox", i).stdout)
 
+    def test_note_without_author_reaches_recipient_even_when_commit_names_them(self):
+        designer = self.designer()
+        notes = self.rec / "handoff/notes"
+        notes.mkdir(parents=True)
+        (notes / "legacy.md").write_text("---\nto: designer\n---\n")
+        (notes / "own.md").write_text(f"---\nto: designer\nfrom: {designer}\n---\n")
+        run("git", "-C", self.rec, "add", "handoff/notes")
+        run("git", "-C", self.rec, "commit", "-qm", f"notes by {designer}")
+        rows = json.loads(self.ptt("status", "--json").stdout)["rows"]
+        self.assertEqual([(r["item"], r["actor"]) for r in rows if r["step"] == "read the note"],
+                         [("note legacy.md", designer)])
+        inbox = self.ptt("inbox", designer).stdout
+        self.assertIn("a note to you: handoff/notes/legacy.md", inbox)
+        self.assertNotIn("own.md", inbox)
+
     def test_note_stamps_and_recorded_owner(self):
         designer = self.designer()
         note = self.rec / "handoff/notes/probe.md"
@@ -1455,7 +1470,8 @@ else:
             directory = self.rec / "pr/open" / f"{number:06d}-probe"
             directory.mkdir(parents=True)
             (directory / "0001-request.md").write_text(
-                f"---\nkind: request\nsession: {worker}\ntask: {task}\n{pins}\n---\n")
+                f"---\nkind: request\nsession: {worker}\ntask: {task}\n"
+                f"date: 2020-01-01T00:00:00Z\n{pins}\n---\n")
             self.ptt("record", "-m", "request", str(directory))
             return directory
 
@@ -1498,7 +1514,7 @@ else:
                 item = f"T{int(task[1:])} (PR {last} merged as {commit})"
                 before = markers()
                 row = self.status_row(item, "write the done report", worker, False)
-                self.assertEqual(row["since"], stamp)
+                self.assertIsNone(row["since"])  # A request's opening stamp cannot date its merge.
                 self.assertEqual(row["carry_command"], dict(tool=tool, text=command))
                 self.assertEqual(before, markers())
                 run(*cli, "inbox", env=env)
@@ -1602,13 +1618,41 @@ else:
         note.parent.mkdir(parents=True)
         note.write_text("---\nto: designer\n---\nOlder note.\n")
         stamp = "2020-01-02T03:04:05Z"
-        env = dict(os.environ, GIT_COMMITTER_DATE=stamp)
-        run("git", "-C", str(self.rec), "add", str(note))
-        run("git", "-C", str(self.rec), "commit", "-qm", "legacy note", env=env)
+        stamped = note.with_name("stamped.md")
+        stamped.write_text(f"---\nto: designer\nupdated: {stamp}\n---\n")
+        run("git", "-C", str(self.rec), "add", str(note.parent))
+        run("git", "-C", str(self.rec), "commit", "-qm", "notes")
         run("git", "-C", str(self.rec), "commit", "-q", "--allow-empty", "-m", "empty")
         note.write_text("---\nto: designer\nupdated: 2030-02-03T04:05:06Z\n---\nChanged.\n")
+        stamped.write_text("---\nto: designer\n---\nStamp removed.\n")
         rows = json.loads(self.ptt("status", "--json").stdout)["rows"]
-        self.assertEqual(next(r["since"] for r in rows if r["item"] == "note old.md"), stamp)
+        self.assertEqual({r["item"]: r["since"] for r in rows if r["step"] == "read the note"},
+                         {"note old.md": None, "note stamped.md": stamp})
+
+    def test_request_wait_uses_the_recorded_message_stamp(self):
+        directory = self.rec / "pr/open/000001-probe"
+        directory.mkdir(parents=True)
+        path = directory / "0001-request.md"
+        stamp = "2020-01-02T03:04:05Z"
+
+        def message(date):
+            path.write_text(f"---\nkind: request\ndate: {date}\n---\n")
+
+        def check(expected):
+            state = json.loads(self.ptt("status", "--json").stdout)
+            row, = (r for r in state["rows"] if r["item"] == "PR 1")
+            self.assertEqual(row["since"], expected)
+            self.assertEqual(state["requests"][0]["since"], expected)
+
+        message(stamp)
+        check(None)
+        run("git", "-C", self.rec, "add", str(path))
+        run("git", "-C", self.rec, "commit", "-qm", "stamped request")
+        message("2030-02-30T04:05:06Z")
+        run("git", "-C", self.rec, "add", str(path))
+        check(stamp)
+        run("git", "-C", self.rec, "commit", "-qm", "invalid date")
+        check(None)
 
     def test_status_readers_share_the_same_record_during_a_cache_miss(self):
         from concurrent.futures import ThreadPoolExecutor
@@ -1919,7 +1963,7 @@ else:
                 step = f"{name} " + ("asks to leave" if n == 2 else "reports done")
                 row = self.status_row(f"{label} {item}", step if label == "T0" else
                                       "awaiting supervisor decision", "user", None)
-                self.assertEqual(row["since"], stamp)
+                self.assertIsNone(row["since"])  # Legacy date-only event.
         n = self.task("ended", designer)
         worker = self.ptt("take", n, session="W").stdout.strip()
         self.ptt("free", n, "--as", designer, "--reason", "gone", "--force")
