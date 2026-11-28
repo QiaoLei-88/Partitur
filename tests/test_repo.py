@@ -29,6 +29,25 @@ def tracked():
 
 
 class Repo(unittest.TestCase):
+    def test_map_names_every_test_class(self):
+        """Every class selector in the path table must resolve, in both directions."""
+        tests = ROOT / "tests"
+        mapped = set()
+        for line in (tests / "MAP.md").read_text().splitlines():
+            if line.startswith("|"):
+                selection = line.split("|")[2]
+                mapped.update(re.findall(r"`([^`]+)`", selection))
+
+        def classes_in(suite):
+            for test in suite:
+                if isinstance(test, unittest.TestSuite):
+                    yield from classes_in(test)
+                else:
+                    yield type(test).__module__ + "." + type(test).__qualname__
+
+        discovered = unittest.TestLoader().discover(str(tests))
+        self.assertEqual(mapped, set(classes_in(discovered)))
+
     def test_tests_ignore_a_calling_gits_repository(self):
         # git rebase --exec and hooks export GIT_DIR; the tests' own git
         # commands must still reach only their temporary repositories
