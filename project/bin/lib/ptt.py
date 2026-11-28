@@ -2302,7 +2302,10 @@ def cmd_pr_move(a):
             directory = next((TASKS / "open").glob(f"{task}-*"), None)
             if directory:
                 commit = moved_merge_commit(number, a.message, src)
-                event = write_event(directory, "merge", merge_fields(src, commit))
+                fields = merge_fields(src, commit)
+                if commit == "unknown":
+                    fields["notice_commit"] = request_merge(src)
+                event = write_event(directory, "merge", fields)
     try:
         os.rename(src, target)
     except OSError:
@@ -2947,7 +2950,13 @@ def news(name, held, base, times=None, items=None, diff=None):
             task = next((i for i in infos() if tid(i["number"]) == first.get("task")), None)
             if task and supervisor(task["number"]) == name:
                 sha(area, d, f)
-                out.append(f"{tid(task['number'])}: request {d[:6]} merged as {request_merge(request)}")
+                merge = next((e for e in reversed(events(task["dir"]))
+                              if e["kind"] == "merge" and e.get("request_dir") == d), {})
+                sha_text = merge.get("notice_commit") or merge.get("merge_commit")
+                if not sha_text:
+                    decision = pr_tool()["decision"](request, fields=message_fields) or {}
+                    sha_text = decision.get("merge_commit", "unknown")
+                out.append(f"{tid(task['number'])}: request {d[:6]} merged as {sha_text}")
     return out
 
 
