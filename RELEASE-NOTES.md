@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Handover now prompts you to rename the old conversation with the suffix
+  `handed` before continuing the holder in a fresh session.
+
 - After a task's last open request merges, `ptt status` asks its holder
   to write the done report. Reading the inbox clears Carry; recording
   the report passes the wait to the supervisor.

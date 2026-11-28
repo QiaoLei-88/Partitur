@@ -1133,6 +1133,7 @@ else:
         tool is unknown (PTT_SESSION_ID alone, or no session variable)."""
         claude, codex = "/{}", "${}"
         both = "/{0} in Claude Code or Antigravity, ${0} in Codex"
+        (self.rec / "project-code").write_text("prtr\n")
         for key, form in (("CLAUDE_CODE_SESSION_ID", claude), ("CODEX_THREAD_ID", codex),
                           ("CODEX_SESSION_ID", codex), ("ANTIGRAVITY_CONVERSATION_ID", claude),
                           ("PTT_SESSION_ID", both), (None, both)):
@@ -1152,6 +1153,13 @@ else:
                                   f"({form.format(f'ptt-resume {holder}')})", refusal)
                     self.assertNotIn("/clear", refusal)
                 handover = native("handover", holder).stdout
+                if key:
+                    generation = holder.split("-")[-1]
+                    self.assertIn(f"/rename prtr-intg-{generation}-handed\n", handover)
+                    self.assertEqual("internal conversation title" in handover,
+                                     key == "ANTIGRAVITY_CONVERSATION_ID")
+                else:
+                    self.assertNotIn("/rename", handover)
                 self.assertIn(f"`ptt resume {holder}` ({form.format(f'ptt-resume {holder}')})",
                               handover)
                 native("leave", holder)
@@ -2676,6 +2684,7 @@ else:
         take.write_text(take.read_text().replace("session_name: prtr-intg-1-123456\n", ""))
         run("git", "-C", str(self.rec), "commit", "-qam", "old take")
         self.assertNotIn("session prtr", self.ptt("who").stdout)
+        self.assertNotIn("/rename", self.ptt("handover", "integrator-1", session=sid).stdout)
         r = self.ptt("resume", "integrator-1", session=sid)
         self.assertIn("this session is already integrator-1", r.stdout)
         self.assertIn("session name: prtr-intg-1-123456\n", r.stderr)

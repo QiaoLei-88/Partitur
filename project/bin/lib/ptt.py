@@ -1621,7 +1621,7 @@ def cmd_handover(a):
     need(a.name, "name the holder: ptt handover NAME")
     hits = [h for h in holdings() if h[0] == a.name]
     need(hits, f"{a.name} holds nothing")
-    sessions = hits[0][2]
+    _, directory, sessions = hits[0]
     sid = session_id()
     need(not sid or not sessions or sessions[-1] in (sid, None),
          f"{a.name} is bound to another session; only that session leaves its handover")
@@ -1629,6 +1629,11 @@ def cmd_handover(a):
     (handover_dir() / a.name).write_text(
         f"session={(sessions[-1] if sessions else '') or ''}\n"
         f"commit={git('rev-parse', 'HEAD').stdout.strip()}\ntime={time.time()}\n")
+    if sid and sessions and sessions[-1] == sid:
+        name = session_name_of(directory)
+        if name:
+            title = "internal conversation title" if calling_tool() == "agy" else "conversation title"
+            print(f"To mark the handover in the {title}, type: /rename {name.rsplit('-', 1)[0]}-handed")
     print(f"handover left: a fresh session continues {a.name} with `ptt resume {a.name}` "
           f"({skill(f'ptt-resume {a.name}')})")
 

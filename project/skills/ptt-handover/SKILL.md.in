@@ -58,7 +58,10 @@ commits code, decides for the user, or clears the session.
    - leave uncommitted code changes as they are and name them under
      "Unfinished"; never commit code here;
    - run `<records>/bin/ptt handover NAME`;
-   - give the user the lines to type, ready to paste: in Claude Code
+   - first give the user the printed `/rename` line, if present, to type
+     in the conversation they are handing over. In Antigravity this sets
+     the internal conversation title; the tmux pane keeps its own title.
+   - then give the user the lines to continue: in Claude Code
      `/clear`, then `/ptt-resume NAME`; in Codex, in a fresh chat,
      `$ptt-resume NAME`; in Antigravity, `/clear`, then `/ptt-resume NAME`.
    On deferring, record nothing; take up the named step, within the
