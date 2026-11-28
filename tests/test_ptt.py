@@ -337,15 +337,22 @@ else:
         self.ptt("pr-move", "1", "closed", "-m", "withdrawn")
         pending = self.rec / ".git/ptt-pending-cleanup/000001"
         self.assertEqual(pending.read_text(), "closed/000001-probe\n")
+        def listing():
+            return run(str(self.rec / "bin/pr"), "list").stdout
+
+        hint = "cleanup pending for 1 decided request"
+        self.assertIn(hint, listing())
         pending.unlink()
         self.ptt("seed-live")
         self.assertEqual(pending.read_text(), "closed/000001-probe\n")
+        self.assertIn(hint, listing())
         directory = self.rec / "pr/closed/000001-probe"
         for name, complete in (("0002-cleanup.md", "no"), ("0003-cleanup.md", "yes")):
             path = directory / name
             path.write_text(f"---\nkind: cleanup\ncomplete: {complete}\n---\n")
             self.ptt("record", "-m", "cleanup", str(path))
             self.assertEqual(pending.exists(), complete == "no")
+            self.assertEqual(hint in listing(), complete == "no")
         self.ptt("seed-live")
         self.assertFalse(pending.exists())
 

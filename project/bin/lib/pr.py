@@ -423,11 +423,15 @@ def cmd_gc(root, days):
 
 
 def gc_hint(root):
-    """One line for `pr list` when decided requests have removable items."""
-    _, actions = gc_plan(root, COOLDOWN_DAYS)
-    if actions:
-        print(f"\ncleanup: {len(actions)} removal(s) past the {COOLDOWN_DAYS}-day cooldown;"
-              " see `pr gc`")
+    """Report outstanding cleanup receipts without planning removal commands."""
+    pending = root.resolve().parent / ".git/ptt-pending-cleanup"
+    try:
+        count = sum(1 for p in pending.iterdir() if re.fullmatch(r"[0-9]{6}", p.name))
+    except FileNotFoundError:
+        return
+    if count:
+        unit = "request" if count == 1 else "requests"
+        print(f"\ncleanup pending for {count} decided {unit}; see `pr gc`")
 
 
 def cmd_show(root, number):
