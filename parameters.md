@@ -99,6 +99,19 @@ neither the records nor the session ID identify a tool.
 | `holders[].resume[]` | Arguments to start a fresh session that continues the named holder from the workspace root. Each entry has the same fields as a launch entry. Pass its `args` unchanged to the executable for its `tool`. A task offers its permitted tools, including any restriction from an amendment. The designer and integrator offer all known tools. Claude Code takes `-n`, the session name without its hash, and `/ptt-resume NAME`. Codex takes one argument, `$ptt-resume NAME`. Antigravity (`agy`) takes `-i` and `/ptt-resume NAME`. |
 | `requests[]` | Open requests with integer `number`, `title`, recorded `task` and `repo`, protocol `step`, latest message `kind` and `author`, original `requester` and latest recording holder `writer` (nullable). |
 
+A held task with a merged request and no open request has one
+`write the done report` row until a done report follows its latest merge.
+The item names the task, the last request moved to `pr/merged` and its
+code merge commit (from the move subject or the decision's `merge_commit`,
+otherwise `unknown`). The holder is the actor and `since` is the UTC time
+the move was recorded. Reading the merge notice clears Carry and leaves
+the row visible. Closing a request without merging or merging a request
+with `task: none` starts no wait. Status reads the merged request headers
+once. For each eligible task with merges, one path-limited query finds
+the newest addition among its merged headers and last done event. Older
+moves can need one more lookup for their time. This lookup reads no code
+repository history.
+
 `rows[].detail` is null unless a row describes a cleanup or review decision.
 A cleanup row names the run creator (including an ended holder), gives the
 count of run records with candidates, and waits on `user`. Its detail object

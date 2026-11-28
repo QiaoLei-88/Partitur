@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- After a task's last open request merges, `ptt status` asks its holder
+  to write the done report. Reading the inbox clears Carry; recording
+  the report passes the wait to the supervisor.
+
 - `ptt status --json` `ended[]` entries give `seen` and `carry_command`,
   so a panel can offer the inbox command to an ended holder until its
   inbox has reported the end; Codex and Antigravity have no nudge for it.
