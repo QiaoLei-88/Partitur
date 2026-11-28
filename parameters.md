@@ -52,7 +52,7 @@ Changing one of these means changing the tools or skills that use it.
 | Holder activity | `<records>/.git/ptt-holder-write/<holder name>` holds the Unix commit time of the last records write attributed to that holder. Missing means the holder's last write is unknown. |
 | Session name reservations | `<records>/.git/ptt-session-names/<SHA-256 of name>`: IDs that recorded that live or ended name. Missing means no known reservation for the name. |
 | Session tools | `<records>/.git/ptt-session-tools/<SHA-256 of session ID>`: recorded tool. Without the marker, a legacy UUID can identify its tool; otherwise the tool is unknown. |
-| Inbox take base | `<records>/.git/ptt-inbox-base/<holder name>`: commit of that holder’s take. An update seeds this separately from the last read receipt. Missing means the take base is unknown. | G17 |
+| Inbox take base | `<records>/.git/ptt-inbox-base/<holder name>`: commit of that holder’s take. An update seeds this separately from the last read receipt. Missing means the take base is unknown. If neither a valid receipt nor a take base exists, the inbox reports no known unread changes. | G17 |
 | Inbox markers | `<records>/.git/ptt-inbox/<holder name>`: the records commit a holder last looked at, moved only by its bound session (or a session without an ID); not committed | G17, G23 |
 | Holder names | `designer-g<N>` (holders of `T0000`), `integrator-<N>`, `<kind>-<task ID>` (`track-T0007.1`), then `-2`, `-3` for later holders | G2 |
 | Stale holder | no record for 7 days, listed for the supervisor | G6 |
@@ -63,7 +63,9 @@ Changing one of these means changing the tools or skills that use it.
 | Recovery tags | `recovery/<reason>/<branch, / as ->`, then `-2`, `-3` | C8 |
 | Archive tags | `archive/pr-NNNNNN` | C11 |
 | Merge message | `Merge <branch> (pr NNNNNN)` | C18 |
-| Pending request cleanup | `<records>/.git/ptt-pending-cleanup/<request number>` holds the decided request path until a recorded cleanup has `complete: yes`, including a cleanup with no commands to run. A missing set means pending cleanup is unknown. An update checks legacy cleanup messages without an explicit outcome against the cleanup plan once. |
+| End notifications | The last applicable end is stored by holder and by its last bound session under `<records>/.git/ptt-ended-holder/` and `ptt-ended-session/`, independently of the seven-day status journal. Missing information gives no notification. Updating initializes notifications in records commit order; existing inbox receipts still suppress a previously reported end. |
+| Archived task names | `<records>/.git/ptt-archived-tasks/<number>` gives the directory name for a direct check under `tasks/done` or `tasks/cancelled`. With no entry, closure is unknown and dependents remain blocked. Updating seeds existing archives. Archived slug lookups use `ptt-archived-slugs/<slug>/`. The largest archived child number under each parent is retained in `ptt-archived-last/<parent>`, so creating a task accounts for finished siblings. Updating reconstructs both from existing task directories. `tasks --all`, `test-run gc` and the update inspect archived tasks. |
+| Pending request cleanup | `<records>/.git/ptt-pending-cleanup/<request number>` holds the decided request path until a recorded cleanup has `complete: yes`, including a cleanup with no commands to run. The `pr list` hint counts these requests. A missing set means pending cleanup is unknown and the hint is omitted. Explicit `pr gc` inspects archived requests, cooldowns, and checkout state to plan safe removals. An update checks legacy cleanup messages without an explicit outcome against the cleanup plan once. |
 | Cleanup cooldown | 14 days after the decision (`bin/pr gc --days N` overrides) | C11 |
 | Authorization words | `AtE`, `AtEiYA` | A2, A3 |
 | Skills | `ptt-take`, `ptt-resume`, `ptt-leave`, `ptt-whoami`, `ptt-status`, `ptt-inbox`, `ptt-mktask`, `ptt-done`, `ptt-close`; `ptt-pr-submit`, `ptt-pr-draft-reply`, `ptt-pr-reply`, `ptt-pr-review`, `ptt-pr-cleanup`; `ptt-disk` | G1, C1 |
@@ -92,7 +94,7 @@ retain their original message kinds and fields, including `response`.
 
 `<records>/bin/ptt status --json` writes one JSON object to stdout. It
 uses the same waiting rows as the terminal report and leaves inbox marks
-in place. Additional fields may appear in format 1. Removing a field or
+in place. Additional fields may appear in format 2. Removing a field or
 changing its type or meaning requires a new format number. Tool identifiers
 are open strings. Adding a tool does not change the format number. Current
 identifiers are `claude`, `codex`, and `agy` (Antigravity); `unknown` means
@@ -100,14 +102,14 @@ neither the records nor the session ID identify a tool.
 
 | Field | Contents |
 | --- | --- |
-| `format`, `nudges` | Integer `1`; boolean project-wide nudge setting. |
+| `format`, `nudges` | Integer `2`; boolean project-wide nudge setting. |
 | `status_token_path` | Absolute path to the project's status change token file. An absent field identifies a core without token support. |
 | `rows[]` | `item` (short label), `step` (what happens next), `actor` (holder name, user, vacant role/task or unknown). User rows precede rows grouped by actor. `seen` is false for an event new to that actor's inbox, true for a known inbox event outside its unread items, null for a user, unbound actor, or step without an inbox event. `carry` gives the exact manual line when unseen, otherwise null. For an unseen item, `carry_command` has the target `tool` and ready-to-paste `text` (for example `$ptt-inbox` for `codex`). An unknown tool has null text and a manual fallback in `carry`. For other rows `carry_command` is null. A review waits on the user. A changes decision waits on the author until the reply, which waits on the integrator for re-review. |
 | `holders[]` | Live `name`, `role` and/or `task` (null when inapplicable), `kind`, `slug`, numeric `level`, `supervisor`, `session_id`, `session_name` (nullable), `tool` identifier (as `take` or `resume` recorded it; for older events inferred from the session ID), and integer `unseen` count. |
 | `ended[]` | Ending events today and the preceding six local calendar dates, with `holder`, `date` (YYYY-MM-DD), `end` (closed, left, freed, cancelled), last live `session_name` and recorded `ended_session_name` (nullable). `seen` is true once the holder's inbox, run in its last bound session, has reported this end (status reads that marker without moving it), and true for a holder's own leave, which needs no notice. While unseen, `carry_command` has the `tool` of the last bound session and its `text` as in `rows[]`; it is null once seen or when no session is recorded. |
-| `tasks[]` | All tasks with canonical `id`, `slug`, `state`, current `holder` (nullable), and ID lists `depends` and `blocked_by`. |
+| `tasks[]` | Unfinished tasks with canonical `id`, `slug`, `state`, current `holder` (nullable), and ID lists `depends` and `blocked_by`. |
 | `takeable[]` | `take` argument, next `holder` name and `start` object mapping each permitted tool’s display name to its complete command. In `launch[]`, each entry has a `tool` identifier and `args`, an ordered array of strings after the executable. In the workspace root, run the configured executable for that tool with these arguments unchanged. For example, `{"tool":"codex","args":["$ptt-take 12.1"]}` passes one argument. |
-| `holders[].handover` | Null or an object with `at` (the marker's UTC ISO 8601 time ending in `Z`) and `session_id` (the session that left it). A marker applies while the hold and session binding continue, its records commit exists, and the holder has made no later write in the current records history. Other holders' writes preserve it. Status reads markers without modifying them. A valid marker does not report whether the session process has exited. |
+| `holders[].handover` | Null or an object with `at` (the marker's UTC ISO 8601 time ending in `Z`) and `session_id` (the session that left it). A marker applies while the hold and session binding continue, and its marker still names the bound session. The holder’s next attributed write removes it. Other holders' writes preserve it. Status reads markers without modifying them. A valid marker does not report whether the session process has exited. |
 | `holders[].resume[]` | Arguments to start a fresh session that continues the named holder from the workspace root. Each entry has the same fields as a launch entry. Pass its `args` unchanged to the executable for its `tool`. A task offers its permitted tools, including any restriction from an amendment. The designer and integrator offer all known tools. Claude Code takes `-n`, the session name without its hash, and `/ptt-resume NAME`. Codex takes one argument, `$ptt-resume NAME`. Antigravity (`agy`) takes `-i` and `/ptt-resume NAME`. |
 | `requests[]` | Open requests with integer `number`, `title`, recorded `task` and `repo`, protocol `step`, latest message `kind` and `author`, original `requester` and latest recording holder `writer` (nullable). |
 
@@ -134,7 +136,7 @@ When `ptt pr-move N merged` moves a request for an open task, the same
 records commit adds `MMMM-merge.md` in that task directory. Its `request`,
 `request_dir` and `merge_commit` identify the moved request and code merge.
 The move subject supplies the commit; an imported decision can supply
-`merge_commit`. If both lack it, the event records `unknown`.
+`merge_commit`. If both lack it, the event records `unknown`. For the supervisor’s inbox notification, that move also records the result of the legacy local merge lookup in `notice_commit`. Reading the notification consults the task event. A legacy move without an event uses the recorded decision SHA if available, or `unknown`.
 `install --update` runs the locked `ptt seed-live` operation to backfill
 the last merge still awaiting a done report for each held task, including
 tasks with an open request. A seeded event has `seeded: yes`; its recording
@@ -144,22 +146,22 @@ records; a missing completion marker retries the migration.
 
 A held task with a merged request and no open request has one
 `write the done report` row until a done report follows its latest merge.
-The item names the task, the last request moved to `pr/merged` and its
-code merge commit (from the move subject or the decision's `merge_commit`,
-otherwise `unknown`). The holder is the actor and `since` is `null`
-because the move has no timestamp of its own. Reading the merge notice
-clears Carry and leaves the row visible. Closing a request without merging
-or merging a request with `task: none` starts no wait. Status reads the merged request headers
-once. For each eligible task with merges, one path-limited query finds
-the newest addition among its merged headers and last done event.
+The item names the task, request and code merge commit from the last
+task-local merge event. A new merge starts its own recorded wait;
+a backfilled merge has no known start. Reading the merge notice clears
+Carry. An open request hides the done-report wait. A done event after
+the merge ends it, including after reopening the task.
 
 `rows[].detail` is null unless a row describes a cleanup or review decision.
+Use `ptt status --cleanup` (also with `--json`) for the whole status
+with cleanup rows added. The default status omits these rows and does
+not inspect run directories. A format 1 core refuses the option.
 A cleanup row names the run creator (including an ended holder), gives the
 count of run records with candidates, and waits on `user`. Its detail object
 contains `holder` and an integer `count`, also shown in the terminal.
 Status caches parsed run headers in the unversioned file
 `test-runs/.partitur-run-headers-v1` (SHA-256 line and a JSON map keyed by
-run directory name). Each call checks the current directories and each
+run directory name). Each cleanup check examines the current directories and each
 `run.md` modification time, change time, size, and inode. Missing or corrupt
 indexes are rebuilt from the headers and replaced atomically when writable.
 Status resolves their heads and citations, and counts

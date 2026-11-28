@@ -257,6 +257,52 @@ else:
         self.assertIn("only the user", self.refused("free", "integrator", "--as", d,
                                                     "--reason", "x"))
 
+    def test_read_commands_start_only_the_required_git_processes(self):
+        designer = self.ptt("take", "designer", session="D").stdout.strip()
+        integrator = self.ptt("take", "integrator", session="I").stdout.strip()
+        number = self.task("probe", designer, kind="worker")
+        worker = self.ptt("take", number, session="W").stdout.strip()
+        status = self.rec / "tasks/open/T0001-probe/status.md"
+        status.write_text(status.read_text() + "\nBenchmark update.\n")
+        self.ptt("record", "--as", worker, "-m", "task status", str(status), session="W")
+        pins = self.request_pins()
+        req = self.rec / "pr/open/000001-probe"
+        req.mkdir(parents=True)
+        (req / "0001-request.md").write_text(
+            f"---\nkind: request\nsession: {worker}\ntask: {number}\n{pins}\n---\n")
+        self.ptt("record", "--as", worker, "-m", "request", str(req), session="W")
+        self.ptt("pr-move", "1", "merged", "--as", integrator,
+                 "-m", "pr 000001: merged as cafe1234", session="I")
+        receipt = self.rec / ".git/ptt-inbox" / worker
+        receipt.parent.mkdir(exist_ok=True)
+        before_merge = run("git", "-C", self.rec, "rev-parse", "HEAD^").stdout
+        identity = ["rev-parse"]
+        diff = identity + ["cat-file", "diff-tree"]
+        for command, session, expected in (
+                (["status"], "W", diff + ["cat-file"]),
+                (["inbox", "--quiet"], "W", diff + ["log"]),
+                (["inbox", "--quiet"], "X", identity),
+                (["whoami"], "W", identity),
+                (["who"], "W", diff + ["log"] * 3)):
+            with self.subTest(command=command, session=session):
+                receipt.write_text(before_merge)
+                trace = self.root / ("-".join(command + [session]) + ".trace")
+                env = dict(self.env(session=session), GIT_TRACE2_EVENT=str(trace))
+                result = run(sys.executable, self.rec / "bin/ptt", *command, env=env)
+                events = [json.loads(line) for line in trace.read_text().splitlines()]
+                starts = [e for e in events if e["event"] == "start"]
+                kinds = [e["name"] for e in events if e["event"] == "cmd_name"]
+                self.assertEqual(len(starts), len(expected))
+                self.assertEqual(kinds, expected)
+                for event in starts:
+                    argv = event["argv"]
+                    if "log" in argv:
+                        self.assertIn("-1", argv)
+                        self.assertTrue(any(re.fullmatch(r"[0-9a-f]+\.\.HEAD", a) for a in argv))
+                        self.assertIn("--", argv)
+                if command == ["inbox", "--quiet"]:
+                    self.assertEqual(bool(result.stdout), session == "W")
+
     def test_single_whoami_reads_only_live_task_histories(self):
         self.designer()
         archived = self.rec / "tasks/done/T0001-finished"
@@ -337,15 +383,22 @@ else:
         self.ptt("pr-move", "1", "closed", "-m", "withdrawn")
         pending = self.rec / ".git/ptt-pending-cleanup/000001"
         self.assertEqual(pending.read_text(), "closed/000001-probe\n")
+        def listing():
+            return run(str(self.rec / "bin/pr"), "list").stdout
+
+        hint = "cleanup pending for 1 decided request"
+        self.assertIn(hint, listing())
         pending.unlink()
         self.ptt("seed-live")
         self.assertEqual(pending.read_text(), "closed/000001-probe\n")
+        self.assertIn(hint, listing())
         directory = self.rec / "pr/closed/000001-probe"
         for name, complete in (("0002-cleanup.md", "no"), ("0003-cleanup.md", "yes")):
             path = directory / name
             path.write_text(f"---\nkind: cleanup\ncomplete: {complete}\n---\n")
             self.ptt("record", "-m", "cleanup", str(path))
             self.assertEqual(pending.exists(), complete == "no")
+            self.assertEqual(hint in listing(), complete == "no")
         self.ptt("seed-live")
         self.assertFalse(pending.exists())
 
@@ -1204,7 +1257,12 @@ else:
         self.ptt("free", n, "--as", d, "--reason", "x", "--force")
         self.ptt("cancel", n, "--as", d, "--reason", "x")
         again = self.task("same", d)
+        self.assertNotEqual(n, again)
         self.assertEqual(self.ptt("take", "same").stdout.strip(), f"track-{again}")
+        self.ptt("free", again, "--as", d, "--reason", "gone", "--force")
+        self.ptt("cancel", again, "--as", d, "--reason", "superseded")
+        self.assertIn("several tasks are named same", self.refused("show", "same"))
+        self.assertIn("charter.md", self.ptt("show", n).stdout)
 
     def test_record_keeps_other_staged_changes(self):
         (self.rec / "a.txt").write_text("a\n")
@@ -1591,7 +1649,7 @@ else:
 
     def status_row(self, item, step, actor, seen):
         data = json.loads(self.ptt("status", "--json").stdout)
-        self.assertEqual(data["format"], 1)
+        self.assertEqual(data["format"], 2)
         row, = (r for r in data["rows"] if r["item"] == item)
         self.assertEqual((row["step"], row["actor"], row["seen"]), (step, actor, seen))
         if actor != "user" or not item.startswith("PR "):
@@ -1702,7 +1760,7 @@ else:
                 item = f"T{int(task[1:])} (PR {last} merged as {commit})"
                 before = markers()
                 row = self.status_row(item, "write the done report", worker, False)
-                self.assertIsNone(row["since"])  # A request's opening stamp cannot date its merge.
+                self.assertEqual(row["since"], stamp)  # The merge event carries its own time.
                 self.assertEqual(row["carry_command"], dict(tool=tool, text=command))
                 self.assertEqual(before, markers())
                 run(*cli, "inbox", env=env)
@@ -1787,13 +1845,23 @@ else:
         git("commit", "-qm", "move and restore")
         module = load_tool(self.rec / "bin", "ptt")
         head = git("rev-parse", "HEAD")
+
+        def snapshot(revision):
+            paths = [f"pr/{place}/{directory.name}/{request.name}" for place in ("open", "merged")]
+            entries = git("ls-tree", "-r", revision, "--", *paths).splitlines()
+            if not entries:
+                return None
+            self.assertEqual(len(entries), 1)
+            metadata, path = entries[0].split("\t", 1)
+            return Path(path).parts[1], metadata.split()[2]
+
         baselines = [first, second, third, head, second]
         actual = module["holder_diffs"](baselines)
         for base in baselines:
             before, after = actual[base]
             key = ("pr", directory.name, request.name)
-            old = module["tree"](base).get(key)
-            new = module["tree"](head)[key]
+            old = snapshot(base)
+            new = snapshot(head)
             if base == head:
                 self.assertEqual((before, after), ({}, {}))
             else:
@@ -2084,7 +2152,7 @@ else:
         child = self.task("child", sub)
         self.ptt("amend", parent, "--as", d, "--text", "more")
         state = json.loads(self.ptt("status", "--json").stdout)
-        self.assertEqual(state["format"], 1)
+        self.assertEqual(state["format"], 2)
         self.assertEqual({h["name"]: h["tool"] for h in state["holders"]},
                          {d: "unknown", sub: "claude"})
         row, = (r for r in state["rows"] if r["actor"] == sub)
@@ -2254,15 +2322,20 @@ else:
         self.ptt("free", n, "--as", designer, "--reason", "gone", "--force")
         self.ptt("cancel", n, "--as", designer, "--reason", "superseded")
         data = json.loads(self.ptt("status", "--json").stdout)
+        self.assertNotIn(n, [t["id"] for t in data["tasks"]])
         ends = [e for e in data["ended"] if e["holder"] == worker]
         self.assertEqual([e["end"] for e in ends], ["freed", "cancelled"])
         self.assertEqual(ends[0]["session_name"], ends[1]["session_name"])
-        path, = (self.rec / "tasks/cancelled").glob("*/*-cancel.md")
+        n = self.task("older", designer)
+        older = self.ptt("take", n, session="older").stdout.strip()
+        self.ptt("free", n, "--as", designer, "--reason", "gone", "--force")
         old = date.today() - timedelta(days=7)
-        path.write_text(re.sub(r"(?m)^date: .+$", f"date: {old}", path.read_text()))
-        self.ptt("record", "-m", "date fixture", str(path))
-        self.assertEqual([e["end"] for e in json.loads(self.ptt("status", "--json").stdout)["ended"]],
-                         ["freed"])
+        self.ptt("cancel", n, "--as", designer, "--reason", "superseded",
+                 env=dict(os.environ, GIT_COMMITTER_DATE=f"{old}T12:00:00"))
+        data = json.loads(self.ptt("status", "--json").stdout)
+        self.assertEqual([e["end"] for e in data["ended"] if e["holder"] == older], ["freed"])
+        self.assertEqual([e["end"] for e in data["ended"] if e["holder"] == worker],
+                         ["freed", "cancelled"])
 
     def test_status_ended_entries_say_whether_the_end_was_seen(self):
         d = self.designer()
@@ -2463,6 +2536,21 @@ else:
         self.ptt("leave", i, session="I")               # its own leave: nothing to tell
         self.assertEqual(self.ptt("inbox", "--quiet", session="I").stdout, "")
         self.assertIn("this session holds nothing", self.ptt("inbox", session="X").stdout)
+
+    def test_inbox_recovers_old_end_once_after_upgrade(self):
+        designer = self.designer()
+        task = self.task("former", designer)
+        worker = self.ptt("take", task, session="old").stdout.strip()
+        self.ptt("free", task, "--as", designer, "--reason", "gone", "--force",
+                 env=dict(os.environ, GIT_COMMITTER_DATE="2010-01-01T00:00:00Z"))
+        self.assertEqual(json.loads(self.ptt("status", "--json").stdout)["ended"], [])
+        for group in ("ptt-ended-holder", "ptt-ended-session"):
+            for entry in (self.rec / ".git" / group).iterdir():
+                entry.unlink()
+        self.ptt("seed-live")
+        self.assertIn(worker, self.ptt("inbox", "--quiet", session="old").stdout)
+        self.assertEqual(self.ptt("inbox", "--quiet", session="old").stdout, "")
+        self.assertEqual(self.ptt("inbox", "--quiet", session="unrelated").stdout, "")
 
     def test_ended_names_reach_only_the_last_bound_session_once(self):
         (self.rec / "project-code").write_text("prtr\n")
@@ -2692,11 +2780,14 @@ else:
         self.assertEqual(status(), {designer: expected, integrator: None})
         original = marker.read_text()
         for bad in (original.replace("session=D", "session=elsewhere"),
-                    re.sub(r"commit=.+", "commit=" + "a" * 40, original),
+                    re.sub(r"commit=.+", "commit=malformed", original),
                     original.replace("time=1577934245.125", "time=nan")):
             marker.write_text(bad)
             self.assertIsNone(status()[designer])
 
+        # A well-formed marker is authoritative after the writer migration.
+        marker.write_text(re.sub(r"commit=.+", "commit=" + "a" * 40, original))
+        self.assertEqual(status()[designer], expected)
         marker.write_text(original)
         self.ptt("leave", designer, session="D")
         successor = self.ptt("take", "designer", session="E").stdout.strip()

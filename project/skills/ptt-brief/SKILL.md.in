@@ -12,7 +12,7 @@ writes (it writes none); other work needs AtE (rules file).
 1. Run `<records>/bin/ptt whoami` to identify the holder bound to this
    session. If no holder is bound here, report that and stop; taking or
    resuming is the user's choice.
-2. Run `<records>/bin/ptt status` and
+2. Run `<records>/bin/ptt status --cleanup` and
    `<records>/bin/ptt inbox` for this session's holder. The inbox advances
    its usual read marker; this skill creates no records.
 3. Read the records behind the items, within the holder's scope:

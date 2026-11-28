@@ -3,7 +3,7 @@
 Usage (NAME is the holder name a session received when it took its role or
 task; a task is given by its ID, `T0007` (also `0007` or `7`), sub-task
 `T0007.1`, by its full name `T0007-slug`, or by its slug):
-  ptt status [--json]              what waits on whom across the project (read-only)
+  ptt status [--json] [--cleanup]  what waits on whom across the project (read-only)
   ptt who                          whether nudges are on; who holds which role and task,
                                    its session name, and its unseen items (new since its
                                    inbox last looked)
@@ -262,11 +262,16 @@ def parse_front_matter(text):
 
 @lru_cache(maxsize=None)
 def git_dir():
-    r = subprocess.run(["git", "-C", str(REC), "rev-parse", "--git-common-dir"],
+    r = subprocess.run(["git", "-C", str(REC), "rev-parse", "--absolute-git-dir",
+                        "--git-common-dir"],
                        capture_output=True, text=True)
     if r.returncode:
         die(f"{REC} is not a Git repository")
-    return (REC / r.stdout.strip()).resolve()
+    own, common = r.stdout.splitlines()
+    directory = (REC / common).resolve()
+    need(Path(own).resolve() == directory, "ptt runs only in the primary checkout of the "
+         "records repository, not in a linked worktree: all sessions must share one state")
+    return directory
 
 
 # The lock is a directory, `ptt.lock.d` in the records repository's Git
@@ -680,6 +685,13 @@ def record(message, add=(), remove=(), created=(), undo=None, prepare=None, acti
         write_holder_or_task_marker("ptt-inbox-base", inbox_for, full)
     changes = git("diff-tree", "--root", "--no-commit-id", "--name-status", "-r", "-M",
                   commit).stdout.splitlines()
+    for change in changes:
+        status, *paths = change.split("\t")
+        parts = Path(paths[-1]).parts
+        if (status != "D" and len(parts) == 4 and parts[0] == "tasks"
+                and parts[1] in ("done", "cancelled") and parts[3] == "charter.md"
+                and TASK_DIR.fullmatch(parts[2])):
+            index_archived_task(REC.joinpath(*parts[:3]))
     index_recorded_sessions(changes)
     cleanup_receipts(changes)
     if activity:
@@ -688,7 +700,7 @@ def record(message, add=(), remove=(), created=(), undo=None, prepare=None, acti
     if len(changes) > 10:
         listed.append(f"... ({len(changes)} files total)")
     print(f"recorded {commit}: {', '.join(listed)}", file=sys.stderr)
-    announce_nudges(commit)
+    announce_nudges(commit, changes)
     return True
 
 
@@ -697,28 +709,39 @@ def nudges_on():
     return not f.exists() or f.read_text().strip() != "off"
 
 
-def nudge_targets(commit):
+def nudge_targets(commit, changes):
     """(holder, session name, session ID) of each holder other than the writer
     to whom records `commit` gave news: an item its inbox shows as new, a
     subordinate's status.md update aside, or the end of its hold by someone
     else. The session name is None if none was recorded."""
-    if not git("rev-parse", "-q", "--verify", f"{commit}^", check=False).stdout.strip():
+    parent = git("rev-parse", "-q", "--verify", f"{commit}^", check=False).stdout.strip()
+    if not parent:
         return []
     out = []
+    diff = holder_diffs({parent})[parent]
     for name, d, sessions in holdings():
-        held = held_by(name)
-        if name == ACTOR or not held:
+        if name == ACTOR:
             continue
-        lines = news(name, held, f"{commit}^")
-        if [x for x in lines if not re.match(r"read T\S+ status\.md:", x)]:
+        items = set()
+        news(name, held_by(name), parent, items=items, diff=diff)
+        if any(area != "tasks" or filename != "status.md" for area, _, filename in items):
             out.append((name, session_name_of(d), sessions[-1]))
-    changed = set(git("diff-tree", "--root", "--no-commit-id", "--name-only", "-r", "-M",
-                      "--diff-filter=A",
-                      commit).stdout.split())
-    for e in ended_holds():
-        if (str(e["path"].relative_to(REC)) in changed and e["name"] != ACTOR
-                and not e["path"].name.endswith("-cancel.md")):
-            out.append((e["name"], e["session_name"], e["sessions"][-1]))
+    # Only newly added leave or close events can notify a former holder.
+    for change in changes:
+        status, *paths = change.split("\t")
+        path = REC / paths[-1]
+        if status != "A" or not re.fullmatch(r"\d{4}-(?:leave|close)\.md", path.name):
+            continue
+        directory = path.parent
+        if directory == ROLES / "integrator":
+            what = "the integrator role"
+        elif directory.parent.parent == TASKS and TASK_DIR.fullmatch(directory.name):
+            what = directory.name.split("-", 1)[0]
+        else:
+            continue
+        for e in ended_holds(directories=[(what, directory)]):
+            if e["path"] == path and e["name"] != ACTOR:
+                out.append((e["name"], e["session_name"], e["sessions"][-1]))
     return list(dict.fromkeys(out))
 
 
@@ -728,21 +751,30 @@ INBOX_COMMANDS = {"claude": "/ptt-inbox", "codex": "$ptt-inbox", "agy": "/ptt-in
 TOOL_CHOICES = ("claude", "codex", "agy", "any")
 
 
-def recorded_tools():
-    """Session ID -> the tool its take or resume events recorded (`session_tool`)."""
-    dirs = [d for d in ROLES.iterdir() if d.is_dir()] if ROLES.is_dir() else []
-    dirs += [d for _, _, d in all_tasks()]
-    return {e["session_id"]: e["session_tool"] for d in dirs for e in events(d)
-            if e["kind"] in ("take", "resume") and e.get("session_id") and e.get("session_tool")}
+@record_cache
+def marker_directory(group):
+    directory = git_dir() / group
+    return directory if directory.is_dir() else None
 
 
-def session_tool(sid, recorded=None):
+@record_cache
+def saved_tool(sid):
+    directory = marker_directory("ptt-session-tools")
+    if directory is None:
+        return None
+    try:
+        return (directory / lookup_key(sid)).read_text().strip()
+    except FileNotFoundError:
+        return None
+
+
+def session_tool(sid, known=None):
     """A recorded session's tool: as its take or resume event recorded it;
     for events without `session_tool` (written before it), inferred from the
     UUID version; unfamiliar IDs stay unknown."""
     if not sid:
         return "unknown"
-    tool = (recorded_tools() if recorded is None else recorded).get(sid)
+    tool = known or saved_tool(sid)
     if tool:
         return tool
     # shortcut for older records: UUID versions identified the tools of that time.
@@ -779,13 +811,12 @@ def carry_line(name, session, tool):
     return f"in {address} ({TOOL_LABELS.get(tool, tool)}) type {command}"
 
 
-def announce_nudges(commit):
+def announce_nudges(commit, changes):
     """Queue Codex notices or print automatic/manual inbox notices.
     A failure here never undoes the commit."""
     try:
-        targets = nudge_targets(commit)
-        recorded = recorded_tools()
-        sender = (calling_tool() or session_tool(session_id(), recorded)) if nudges_on() else None
+        targets = nudge_targets(commit, changes)
+        sender = (calling_tool() or session_tool(session_id())) if nudges_on() else None
     except Exception as err:
         note(f"nudge targets not computed: {err}")
         return
@@ -794,7 +825,7 @@ def announce_nudges(commit):
     inbox = REC.relative_to(REC.parent) / "bin" / "ptt"
     nudged = False
     for name, session, sid in targets:
-        tool = session_tool(sid, recorded)
+        tool = session_tool(sid)
         text = f"new in your inbox (records {commit}); run `{inbox} inbox {name}`"
         if sender == "claude" and session and tool == "claude":
             print(f"nudge: {session} ({TOOL_LABELS[tool]}): {text}", file=sys.stderr)
@@ -817,13 +848,23 @@ def announce_nudges(commit):
 
 
 @record_cache
-def events(d):
+def event_paths(d):
+    if not d.is_dir():
+        return []
+    return sorted(p for p in d.iterdir() if EVENT.fullmatch(p.name))
+
+
+@record_cache
+def events(d, current_hold=False):
+    paths = event_paths(d)
+    if current_hold:
+        start = next((i for i in reversed(range(len(paths))) if paths[i].name.endswith("-take.md")), 0)
+        paths = paths[start:]
     out = []
-    for p in sorted(d.iterdir()) if d.is_dir() else []:
-        m = EVENT.match(p.name)
-        if m:
-            fm, body = front_matter(p)
-            out.append(dict(fm, n=int(m.group(1)), kind=m.group(2), body=body, path=p))
+    for path in paths:
+        match = EVENT.fullmatch(path.name)
+        fm, body = front_matter(path)
+        out.append(dict(fm, n=int(match[1]), kind=match[2], body=body, path=path))
     return out
 
 
@@ -846,8 +887,8 @@ def record_time():
 
 def write_event(d, kind, fields, body=""):
     """Create an event under the records lock. The caller commits its path."""
-    evs = events(d)
-    n = (evs[-1]["n"] if evs else 0) + 1
+    paths = event_paths(d)
+    n = int(paths[-1].name[:4]) + 1 if paths else 1
     path = d / f"{n:04d}-{kind}.md"
     fields = dict(fields, event=kind, date=record_time())
     if fields.get("ready_since") is True:
@@ -867,8 +908,7 @@ def add_event(d, kind, fields, body, message, also=(), *, activity=True):
         task = task_info(d)
         if kind in ("release", "leave") or (task["state"] == "blocked" and "depends" in fields):
             depends = parse_ids(fields["depends"]) if "depends" in fields else task["depends"]
-            closed = {i["number"] for i in infos() if i["state"] == "closed"}
-            if closed.issuperset(depends):
+            if all(dependency_closed(dep) for dep in depends):
                 fields = dict(fields, ready_since=True)
     new_dir = [] if d.exists() else [d]
     d.mkdir(parents=True, exist_ok=True)
@@ -882,10 +922,12 @@ def add_event(d, kind, fields, body, message, also=(), *, activity=True):
 # --- roles ------------------------------------------------------------------
 
 def role_info(role):
-    holder, gen, sessions = None, 0, []
-    for e in events(ROLES / role):
+    directory = ROLES / role
+    gen = sum(p.name.endswith("-take.md") for p in event_paths(directory))
+    holder, sessions = None, []
+    for e in events(directory, current_hold=True):
         if e["kind"] == "take":
-            holder, gen, sessions = e["by"], gen + 1, [e.get("session_id")]
+            holder, sessions = e["by"], [e.get("session_id")]
         elif e["kind"] == "resume":
             sessions.append(e.get("session_id"))
         elif e["kind"] == "leave":
@@ -913,15 +955,54 @@ def key(number):
 
 
 @record_cache
-def all_tasks():
+def all_tasks(places=PLACES):
     found = []
-    for place in PLACES:
+    for place in places:
         base = TASKS / place
         for d in base.iterdir() if base.is_dir() else []:
             m = TASK_DIR.match(d.name)
             if m and d.is_dir():
                 found.append((place, m.group(1), d))
     return sorted(found, key=lambda t: key(t[1]))
+
+
+def index_archived_task(directory):
+    number = TASK_DIR.fullmatch(directory.name)[1]
+    write_holder_or_task_marker("ptt-archived-tasks", number, directory.name)
+    parent, _, leaf = number.rpartition(".")
+    last = archive_number_file(parent)
+    if int(leaf) > int(last.read_text() if last.is_file() else 0):
+        write_holder_or_task_marker("ptt-archived-last", parent or ROOT, int(leaf))
+    slug = directory.name.split("-", 1)[1]
+    names = git_dir() / "ptt-archived-slugs" / slug
+    names.mkdir(parents=True, exist_ok=True)
+    write_status_marker(names / number, directory.name + "\n")
+
+
+def archive_number_file(parent):
+    return git_dir() / "ptt-archived-last" / (parent or ROOT)
+
+
+@record_cache
+def archived_task(number):
+    if not re.fullmatch(r"\d+(?:\.\d+)*", number):
+        return None
+    try:
+        dirname = (git_dir() / "ptt-archived-tasks" / number).read_text().strip()
+    except FileNotFoundError:
+        return None
+    match = TASK_DIR.fullmatch(dirname)
+    if match and match[1] == number:
+        for place in ("done", "cancelled"):
+            directory = TASKS / place / dirname
+            if directory.is_dir():
+                return place, number, directory
+    return None
+
+
+def dependency_closed(number):
+    archived = archived_task(number)
+    return archived is not None and archived[0] == "done"
 
 
 def normalize(number):
@@ -932,17 +1013,27 @@ def normalize(number):
 def find_task(ref):
     """A task by ID (T0007.2, 0007.2, 7.2), full name (T0007.2-slug), or slug;
     `designer` names the root design task T0000."""
-    tasks = all_tasks()
+    tasks = all_tasks(("open",))
     if ref == "designer":
         ref = ROOT
     m = re.fullmatch(r"[Tt]?(\d+(?:\.\d+)*)(?:-([a-z0-9-]+))?", ref)
     if m:
         number, slug = normalize(m.group(1)), m.group(2)
         hits = [t for t in tasks if t[1] == number]
+        if not hits:
+            archived = archived_task(number)
+            hits = [archived] if archived else []
         if hits and slug and hits[0][2].name != f"T{number}-{slug}":
             die(f"task {tid(number)} is {hits[0][2].name}, not {ref}")
     else:
         hits = [t for t in tasks if t[2].name.split("-", 1)[1] == ref]
+        if not hits:
+            # An explicit archived slug can name more than one finished task.
+            if re.fullmatch(r"[a-z][a-z0-9-]*", ref):
+                names = git_dir() / "ptt-archived-slugs" / ref
+                if names.is_dir():
+                    hits = sorted(filter(None, (archived_task(p.name) for p in names.iterdir())),
+                                  key=lambda t: key(t[1]))
         if len(hits) > 1:
             unfinished = [t for t in hits if t[0] == "open"]
             if len(unfinished) == 1:
@@ -1017,22 +1108,31 @@ def raw_info(task):
                         sessions=[])
             if k == "close":
                 info["close_event"] = e["path"]
+        if k == "merge":
+            info["pending_merge"] = e
+        elif k == "done":
+            info["pending_merge"] = None
+        if "ready_since" in e:
+            info["ready_start"] = e["path"]
         if k in ("release", "leave"):
             info["ready_changes"] = {e["path"]: set(info["depends"])}
     return info
 
 
 @record_cache
-def infos():
-    """All tasks; a ready task whose dependencies are not all closed is blocked."""
-    tasks = all_tasks()
-    with ThreadPoolExecutor(max_workers=8) as readers:
-        out = list(readers.map(raw_info, tasks))
-    states = {i["number"]: i["state"] for i in out}
+def infos(include_archived=False):
+    """Task status with outstanding dependencies resolved against the archive."""
+    tasks = all_tasks(PLACES if include_archived else ("open",))
+    if len(tasks) < 8:
+        out = [raw_info(task) for task in tasks]
+    else:
+        with ThreadPoolExecutor(max_workers=8) as readers:
+            out = list(readers.map(raw_info, tasks))
     for i in out:
-        if i["state"] == "ready" and i["number"] != ROOT and any(states.get(dep) != "closed" for dep in i["depends"]):
-            i["state"] = "blocked"
-            i["blocked_by"] = [dep for dep in i["depends"] if states.get(dep) != "closed"]
+        if i["state"] == "ready" and i["number"] != ROOT:
+            blocked = [dep for dep in i["depends"] if not dependency_closed(dep)]
+            if blocked:
+                i.update(state="blocked", blocked_by=blocked)
     return out
 
 
@@ -1044,7 +1144,8 @@ def task_info(d):
 
 
 def get(ref):
-    return task_info(find_task(ref)[2])
+    task = find_task(ref)
+    return task_info(task[2]) if task[0] == "open" else raw_info(task)
 
 
 def check_depends(number, refs):
@@ -1061,6 +1162,8 @@ def check_depends(number, refs):
         need(n != number, f"task {tid(number)} cannot depend on itself")
         need(not number.startswith(n + "."), f"task {tid(number)} cannot depend on {tid(n)}, which contains it")
         need(not n.startswith(number + "."), f"task {tid(number)} cannot depend on its own subtask {tid(n)}")
+        if n not in tasks:
+            tasks[n] = get(n)
         need(tasks[n]["state"] != "cancelled", f"dependency {tid(n)} is cancelled")
     graph = {k: list(v["depends"]) for k, v in tasks.items()}
     graph[number] = deps
@@ -1175,27 +1278,25 @@ def hash_windows(sid):
     return out or [group]
 
 
-def recorded_session_names(sid):
-    """Session names recorded by sessions other than `sid`."""
-    dirs = [d for d in ROLES.iterdir() if d.is_dir()] if ROLES.is_dir() else []
-    dirs += [d for _, _, d in all_tasks()]
-    return {e[field] for d in dirs for e in events(d)
-            for field, identity in (("session_name", "session_id"),
-                                    ("ended_session_name", "ended_session_id"))
-            if e.get(field) and e.get(identity) != sid}
+def name_reserved(name, sid):
+    import json
+    try:
+        owners = json.loads((git_dir() / "ptt-session-names" / lookup_key(name)).read_text())
+    except FileNotFoundError:
+        return False
+    return any(owner != sid for owner in owners)
 
 
 def end_session(d, suffix):
     """Fields recording the last bound session's ended name, under the write lock."""
-    bindings = [e for e in events(d) if e["kind"] in ("take", "resume")]
+    bindings = [e for e in events(d, current_hold=True) if e["kind"] in ("take", "resume")]
     if not bindings or not bindings[-1].get("session_name"):
         return {}
     bound = bindings[-1]
     sid = bound.get("session_id")
     prefix = bound["session_name"].rsplit("-", 1)[0] + "-" + suffix
-    taken = recorded_session_names(sid)
     name, n = prefix, 1
-    while name in taken:
+    while name_reserved(name, sid):
         n += 1
         name = f"{prefix}-{n}"
     return dict(ended_session_id=sid, ended_session_name=name)
@@ -1212,9 +1313,8 @@ def new_session_name(holder, sid):
     """The name for session `sid` of `holder`, unique in the records; the
     caller holds the lock."""
     prefix = f"{project_code()}-{holder_code(holder)}"
-    taken = recorded_session_names(sid)
     for h in hash_windows(sid):
-        if f"{prefix}-{h}" not in taken:
+        if not name_reserved(f"{prefix}-{h}", sid):
             return f"{prefix}-{h}"
     die(f"no unique session name for {holder} from session ID {sid}")
 
@@ -1222,7 +1322,7 @@ def new_session_name(holder, sid):
 def session_name_of(d):
     """The session name the current hold in `d` last recorded, or None."""
     name = None
-    for e in events(d):
+    for e in events(d, current_hold=True):
         if e["kind"] in ("take", "resume"):
             name = e.get("session_name")
         elif e["kind"] in ("leave", "close", "cancel"):
@@ -1360,10 +1460,24 @@ def write_pattern(name):
 
 
 @record_cache
-def last_write(name):
-    """The time of NAME's last commit in the records, or None."""
+def legacy_last_write(name):
+    """Historical attribution for the one-time upgrade."""
     out = git("log", "-1", "--format=%ct", "-E", "--grep", write_pattern(name), check=False).stdout.strip()
     return int(out) if out else None
+
+
+def marker_time(group, name):
+    directory = marker_directory(group)
+    if directory is None:
+        return None
+    try:
+        return int((directory / name).read_text().strip())
+    except (FileNotFoundError, ValueError):
+        return None
+
+
+def last_write(name):
+    return marker_time("ptt-holder-write", name)
 
 
 def ago(t):
@@ -1380,7 +1494,7 @@ def handover_dir():
     return git_dir() / "ptt-handover"
 
 
-def handovers(bindings, *, clean=False):
+def handovers(bindings, *, clean=False, legacy=False):
     """Read live holders' markers. Only the locked resume command removes stale ones."""
     directory = handover_dir()
     try:
@@ -1409,12 +1523,14 @@ def handovers(bindings, *, clean=False):
         markers[name] = (fields["commit"], stamp)
 
     valid = set()
-    if markers:
+    if legacy and markers:
         head = head_commit()
         pending = {name: base for name, (base, _) in markers.items() if base != head}
         valid = set(markers) - pending.keys()
         if pending:
             valid.update(unchanged_handovers(head, pending))
+    if not legacy:
+        valid = set(markers)
     if clean:
         for name in names - valid:
             remove_handover(directory / name)
@@ -1516,30 +1632,8 @@ def subtree(name):
     return [i for i in infos() if i["number"].startswith(n + ".")]
 
 
-def recent_task_times():
-    """Find recently changed task directories for the inactivity check."""
-    log = git("log", "-32", "--first-parent", "--no-renames", "--name-status", "-z",
-              "--format=%x00%ct %P", check=False).stdout
-    directories = {}
-    tokens = iter(log.split("\0"))
-    for token in tokens:
-        if not token:
-            header = next(tokens, "").split()
-            if not header or len(header) > 2:
-                break
-            stamp = int(header[0])
-            continue
-        path = next(tokens)  # the status token is followed by its path
-        parts = path.split("/", 3)
-        if len(parts) == 4 and parts[0] == "tasks":
-            directories.setdefault("/".join(parts[:3]), stamp)
-    return directories
-
-
-def last_record(i):
-    out = git("log", "-1", "--format=%ct", "--", str(i["dir"].relative_to(REC)),
-              check=False).stdout.strip()
-    return int(out) if out else None
+def last_record(task):
+    return marker_time("ptt-task-write", task["dir"].name)
 
 
 def inactive_step(holder, last, now):
@@ -1548,14 +1642,14 @@ def inactive_step(holder, last, now):
         return f"no record from {holder} for {days} days"
 
 
-def supervision_items(i, now, latest=None):
+def supervision_items(i, now):
     if not i["holder"]:
         return
     if i["leave_request"]:
         yield "leave request", f"{i['holder']} asks to leave", i["leave_request"]["path"]
     if i["done"]:
         yield "done report", f"{i['holder']} reports done", i["done"]["path"]
-    step = inactive_step(i["holder"], latest if latest is not None else last_record(i), now)
+    step = inactive_step(i["holder"], last_record(i), now)
     if step:
         yield "holder inactive", step, None
 
@@ -2006,11 +2100,14 @@ def cmd_mktask(a):
     need(a.slug not in ("designer", "integrator") and not re.match(r"t\d", a.slug),
          "slug: `designer`, `integrator`, and t<digit>... are reserved for roles and task IDs")
     need(a.kind in KINDS, f"kind must be one of {', '.join(KINDS)}")
-    need(not [t for t in all_tasks() if t[0] == "open" and t[2].name.split("-", 1)[1] == a.slug],
+    open_tasks = all_tasks(("open",))
+    need(not [t for t in open_tasks if t[2].name.split("-", 1)[1] == a.slug],
          f"an unfinished task is already named {a.slug}")
-    siblings = [n for _, n, _ in all_tasks()
+    siblings = [n for _, n, _ in open_tasks
                 if n.startswith(prefix) and "." not in n[len(prefix):] and n != ROOT]
-    last = max((int(n[len(prefix):]) for n in siblings), default=0)
+    archived = archive_number_file(prefix.rstrip("."))
+    last = max([int(archived.read_text()) if archived.is_file() else 0,
+                *(int(n[len(prefix):]) for n in siblings)])
     number = f"{prefix}{last + 1}" if prefix else f"{last + 1:04d}"
     depends = check_depends(number, [x.strip() for x in (a.depends or "").split(",") if x.strip()])
     d = TASKS / "open" / f"{tid(number)}-{a.slug}"
@@ -2205,7 +2302,10 @@ def cmd_pr_move(a):
             directory = next((TASKS / "open").glob(f"{task}-*"), None)
             if directory:
                 commit = moved_merge_commit(number, a.message, src)
-                event = write_event(directory, "merge", merge_fields(src, commit))
+                fields = merge_fields(src, commit)
+                if commit == "unknown":
+                    fields["notice_commit"] = request_merge(src)
+                event = write_event(directory, "merge", fields)
     try:
         os.rename(src, target)
     except OSError:
@@ -2436,7 +2536,7 @@ def check_record_paths(paths):
             stamped[REC / path] = stamped_request_message(REC / path)
     for directory, changes in requests.items():
         check_review_messages(directory, changes)
-    places = {t[1]: t[0] for t in all_tasks()}
+    places = {t[1]: t[0] for t in all_tasks(("open",))}
     known = {n for n, place in places.items() if place == "open"} | {"integrator"}
     for f in sorted(set(files)):
         parts = Path(f).parts
@@ -2448,6 +2548,9 @@ def check_record_paths(paths):
         if to in known:
             stamped[REC / f] = stamped_note(REC / f, sources.get(f, f))
             continue
+        archived = archived_task(to) if to else None
+        if archived:
+            places[to] = archived[0]
         lines = (REC / f).read_text().splitlines()
         why = (f"`to: {front_matter(REC / f)[0]['to']}` names a task that is "
                f"{places[to]}, with no holder" if to in places else
@@ -2516,10 +2619,12 @@ def cmd_tasks(a):
         return "leave asked" if i["leave_request"] else "done reported" if i["done"] else ""
     rows = [(tid(i["number"]), i["kind"], i["state"],
              i["holder"] or (f"({i['last_holder']})" if i["last_holder"] else "-"),
-             waiting(i), i["slug"]) for i in infos()
+             waiting(i), i["slug"]) for i in infos(include_archived=a.all)
             if a.all or i["state"] not in ("closed", "cancelled")]
     loose = []
-    for line in git("status", "--porcelain", "--untracked-files=all", "--", "tasks", "roles",
+    roots = ("tasks", "roles") if a.all else ("tasks/open", "roles")
+    for line in git("--no-optional-locks", "-c", "core.preloadIndex=false", "-c", "index.threads=1",
+                    "status", "--porcelain", "--untracked-files=all", "--", *roots,
                     check=False).stdout.splitlines():
         loose += line[3:].split(" -> ")
     if loose:
@@ -2547,20 +2652,13 @@ def cmd_show(a):
             print(f"\n==> {p.name} <==\n{p.read_text()}", end="")
 
 
-@record_cache
-def commit_time(commit):
-    return int(git("log", "-1", "--format=%ct", commit).stdout.strip())
-
-
-def unseen(name, held, d):
-    """NAME's unseen items: those its inbox would show as new, since its inbox
-    mark (or its take), as `unseen N, oldest T` or `unseen none`."""
-    commits = []
-    lines = news(name, held, inbox_base(name, d), commits)
+def unseen(name, held, base, diff):
+    """Count this holder's unseen items and report the oldest commit time."""
+    times = []
+    lines = news(name, held, base, times=times, diff=diff)
     if not lines:
         return "unseen none"
-    oldest = min((commit_time(c) for c in commits if c),
-                 default=None)
+    oldest = min(times, default=None)
     return f"unseen {len(lines)}" + (f", oldest {ago(oldest)}" if oldest else "")
 
 
@@ -2573,9 +2671,12 @@ def cmd_nudges(a):
 def cmd_who(a):
     print(f"{'nudges':11} {'on' if nudges_on() else 'off'}")
 
+    head, marks = valid_marks(name for name, _, _ in holdings())
+    diffs = holder_diffs(set(marks.values()), head)
+
     def state(name, held, d):
         session = session_name_of(d)
-        return (f"  session {session}" if session else "") + "  " + unseen(name, held, d)
+        return (f"  session {session}" if session else "") + "  " + unseen(name, held, marks.get(name), diffs.get(marks.get(name)))
     holder = role_state("integrator")[0]
     print(f"{'integrator':11} {holder or '(free)'}"
           + (state(holder, ("role", "integrator"), ROLES / "integrator") if holder else ""))
@@ -2597,7 +2698,7 @@ def cmd_whoami(a):
         return
     # Ended tasks have no current binding. Avoid loading their histories for
     # a single identity lookup; the all-holders report also needs their news.
-    tasks = [raw_info(task) for task in all_tasks() if task[0] == "open"]
+    tasks = [raw_info(task) for task in all_tasks(("open",))]
     sid = session_id()
     for identity, held, _ in live_holders(tasks):
         if identity["name"] == a.name or (not a.name and sid and identity["session_id"] == sid):
@@ -2640,22 +2741,7 @@ def tree_key(path):
         return ("notes", "", parts[2]), ""
 
 
-@record_cache
-def tree(rev):
-    """Records keyed independently of a task or request's current place."""
-    out = {}
-    entries = git("ls-tree", "-rz", rev, "--", "tasks", "pr", "roles", "handoff/notes",
-                  check=False).stdout.split("\0")
-    for line in filter(None, entries):
-        meta, path = line.split("\t", 1)
-        item = tree_key(path)
-        if item:
-            key, place = item
-            out[key] = (place, meta.split()[2])
-    return out
-
-
-def holder_diffs(bases):
+def holder_diffs(bases, head=None):
     """Compare each distinct inbox baseline to HEAD in one Git invocation.
     diff-tree --stdin labels each comparison by its first commit. Use -R
     so the old and new blobs describe base -> HEAD, including reverted edits.
@@ -2663,7 +2749,7 @@ def holder_diffs(bases):
     """
     if not bases:
         return {}
-    head = head_commit()
+    head = head or head_commit()
     pairs = {base for base in bases if base and base != head}
     results = {base: ({}, {}) for base in bases}
     if not pairs:
@@ -2717,31 +2803,22 @@ def unaddressed(f):
 def valid_marks(names):
     """Resolve all recorded marks together; a missing commit falls back to the take."""
     marks = {}
+    takes = {}
     for name in names:
-        mark = git_dir() / "ptt-inbox" / name
-        if mark.is_file():
-            value = mark.read_text().strip()
-            if value and "\n" not in value:
-                marks[name] = value
-    if not marks:
-        return {}
-    revisions = dict.fromkeys(marks.values())
+        for group, values in (("ptt-inbox", marks), ("ptt-inbox-base", takes)):
+            path = git_dir() / group / name
+            if path.is_file():
+                value = path.read_text().strip()
+                if value and "\n" not in value:
+                    values[name] = value
+    revisions = dict.fromkeys(["HEAD", *marks.values(), *takes.values()])
     result = git("cat-file", "--batch-check=%(objectname) %(objecttype)",
                  input="".join(f"{value}^{{commit}}\n" for value in revisions))
     resolved = {rev: line.split()[0] for rev, line in zip(revisions, result.stdout.splitlines())
                 if line.endswith(" commit")}
-    return {name: resolved[rev] for name, rev in marks.items() if rev in resolved}
-
-
-def inbox_base(name, d, marks=None):
-    """The records commit NAME last looked at, or else its take."""
-    if marks is None:
-        marks = valid_marks([name])
-    if name in marks:
-        return marks[name]
-    takes = [e for e in events(d) if e["kind"] == "take"]
-    rel = str(takes[-1]["path"].relative_to(REC)) if takes else "."
-    return git("log", "-1", "--format=%H", "--", rel, check=False).stdout.strip() or None
+    bases = {name: resolved[rev] for name, rev in takes.items() if rev in resolved}
+    bases.update({name: resolved[rev] for name, rev in marks.items() if rev in resolved})
+    return resolved.get("HEAD"), bases
 
 
 @record_cache
@@ -2785,29 +2862,33 @@ def request_merge(d):
 
 @record_cache
 def change_commit(base, path):
-    return git("--literal-pathspecs", "log", "-1", "--format=%h", f"{base}..HEAD",
-               "--", path, check=False).stdout.strip()
+    fields = git("--literal-pathspecs", "log", "-1", "--format=%h %ct", f"{base}..HEAD",
+                 "--", path, check=False).stdout.split()
+    return (fields[0], int(fields[1])) if fields else ("", None)
 
 
-def news(name, held, base, commits=None, items=None, diff=None):
-    """Lines for what changed since `base` that concerns NAME; the commit of
-    each line is appended to `commits`, if given."""
+def news(name, held, base, times=None, items=None, diff=None):
+    """Lines concerning NAME since base, optionally collecting times or item keys."""
     if not base:
         return []
-    old, new = diff if diff is not None else (tree(base), tree("HEAD"))
+    if diff is None:
+        if base.endswith("^"):  # the parent of a write being announced
+            base = git("rev-parse", base).stdout.strip()
+        diff = holder_diffs({base})[base]
+    old, new = diff
     changed = {k: v for k, v in new.items() if old.get(k, (None, None))[1] != v[1]}
     moved = {k: v for k, v in new.items() if k in old and old[k][0] != v[0]}
 
     def sha(area, d, f):
         if items is not None:
             items.add((area, d, f))
-            if commits is None:   # status counts lines and keys; it never displays their SHA
+            if times is None:   # status counts lines and keys; it never displays their SHA
                 return ""
         place = new[(area, d, f)][0]
         path = f"{area}/{place}/{d}/{f}" if area != "notes" else f"handoff/notes/{f}"
-        commit = change_commit(base, path)
-        if commits is not None:
-            commits.append(commit)
+        commit, stamp = change_commit(base, path)
+        if times is not None and stamp is not None:
+            times.append(stamp)
         return commit
     out = []
     mine = held[1] if held[0] == "task" else None
@@ -2869,7 +2950,13 @@ def news(name, held, base, commits=None, items=None, diff=None):
             task = next((i for i in infos() if tid(i["number"]) == first.get("task")), None)
             if task and supervisor(task["number"]) == name:
                 sha(area, d, f)
-                out.append(f"{tid(task['number'])}: request {d[:6]} merged as {request_merge(request)}")
+                merge = next((e for e in reversed(events(task["dir"]))
+                              if e["kind"] == "merge" and e.get("request_dir") == d), {})
+                sha_text = merge.get("notice_commit") or merge.get("merge_commit")
+                if not sha_text:
+                    decision = pr_tool()["decision"](request, fields=message_fields) or {}
+                    sha_text = decision.get("merge_commit", "unknown")
+                out.append(f"{tid(task['number'])}: request {d[:6]} merged as {sha_text}")
     return out
 
 
@@ -2908,7 +2995,7 @@ def ended_holds(include_own=False, directories=None):
                 if line or include_own:
                     ending = {"close": "closed", "cancel": "cancelled", "leave": "left"}[k]
                     out.append(dict(name=name, sessions=sessions, path=e["path"], line=line,
-                                    tool=session_tool(sessions[-1], {sessions[-1]: tool}),
+                                    tool=session_tool(sessions[-1], tool),
                                     end="freed" if e.get("freed_by") else ending, date=e.get("date"),
                                     session_name=session_name,
                                     ended_session_id=e.get("ended_session_id"),
@@ -2939,23 +3026,66 @@ def write_ending_journal(entries):
     write_status_marker(git_dir() / "ptt-ended.json", json.dumps(rows, sort_keys=True) + "\n")
 
 
-def record_ending(path, commit):
+def journal_entries():
     import json
+    journal = git_dir() / "ptt-ended.json"
+    return json.loads(journal.read_text()) if journal.is_file() else []
+
+
+def end_order(entry):
+    path = Path(entry["path"])
+    number = () if path.parts[0] == "roles" else key(TASK_DIR.fullmatch(path.parent.name)[1])
+    return number, path.name
+
+
+def save_end_notice(entry):
+    import json
+    if entry["line"]:
+        text = json.dumps(entry, sort_keys=True)
+        for group, value in (("ptt-ended-holder", entry["name"]),
+                             ("ptt-ended-session", entry["sessions"][-1])):
+            if value:
+                write_holder_or_task_marker(group, lookup_key(value), text)
+
+
+def seed_end_notices():
+    marker = git_dir() / "ptt-seeded-end-notices"
+    if marker.exists():
+        return
+    by_event = {(e["path"].parent.name, e["path"].name): e for e in ended_holds()}
+    if by_event:
+        # First additions in ancestry order distinguish later holds even when
+        # commit clocks tie or go backwards. Moving an immutable file is not a new end.
+        history = git("log", "--reverse", "--topo-order", "--format=%H", "--name-only",
+                      "--no-renames", "--diff-filter=A", "--", "tasks", "roles/integrator")
+        for line in history.stdout.splitlines():
+            if re.fullmatch(r"[a-f0-9]{40,64}", line):
+                commit = line
+            elif line.startswith(("tasks/", "roles/integrator/")):
+                path = Path(line)
+                event = by_event.pop((path.parent.name, path.name), None)
+                if event:
+                    save_end_notice(stored_end(event, commit))
+    write_status_marker(marker, "1\n")
+
+
+def record_ending(path, commit):
     directory = path.parent
     what = "the integrator role" if directory.parent == ROLES else directory.name.split("-", 1)[0]
     events_here = ended_holds(include_own=True, directories=[(what, directory)])
     current = next((e for e in reversed(events_here) if e["path"] == path), None)
     if current is None:  # cancellation before the first take
         return
-    journal = git_dir() / "ptt-ended.json"
-    entries = json.loads(journal.read_text()) if journal.exists() else []
+    entries = journal_entries()
     # When a task moves, its earlier end records move with it.
     if directory.parent.name in ("done", "cancelled"):
         for entry in entries:
             old = Path(entry["path"])
             if old.parent.name == directory.name:
                 entry["path"] = str((directory / old.name).relative_to(REC))
-    entries.append(stored_end(current, commit))
+    entry = stored_end(current, commit)
+    save_end_notice(entry)
+    entries.append(entry)
     write_ending_journal(entries)
 
 
@@ -2984,16 +3114,6 @@ def inbox_mark(name):
     return mark_file.read_text().strip() if mark_file.exists() else None
 
 
-def ended_note(end, mark):
-    """The notice that END's hold has ended, or None if the marker has it."""
-    commit = end["commit"]
-    if not commit or (mark and git("merge-base", "--is-ancestor", commit, mark,
-                                    check=False).returncode == 0):
-        return None
-    return (f"{end['line']} (records {commit[:7]}): {end['name']} holds nothing now; "
-            f"record nothing more as {end['name']}. This session may be cleared.")
-
-
 def unseen_ends(ends):
     """The paths of ENDS whose notice the holder's inbox has not yet reported,
     read without moving a marker. The inbox moves the marker to the records
@@ -3001,53 +3121,44 @@ def unseen_ends(ends):
     has its event file, in any place of its task (a later cancellation moves
     the file; event files never change). An uncommitted end and a holder's
     own leave (no notice) count as reported."""
-    head = tree("HEAD")
-    checks = []
+    checks = {}
     for e in ends:
+        if not e["line"]:
+            continue
         rel = e["path"].relative_to(REC)
-        key, place = tree_key(str(rel))
-        if e["line"] and head.get(key, (None,))[0] == place:
-            mark = inbox_mark(e["name"])
-            places = ([rel] + [rel.parents[2] / p / rel.parent.name / rel.name
-                               for p in PLACES if p != place]
-                      if rel.parts[0] == "tasks" else [rel])
-            checks.append((e["path"], [f"{mark}:{path}" for path in places] if mark else []))
-
-    def present(specs):
-        if not specs:
-            return set()
+        mark = inbox_mark(e["name"])
+        paths = [rel]
+        if rel.parts[0] == "tasks":
+            paths += [Path("tasks", place, rel.parent.name, rel.name) for place in PLACES
+                      if place != rel.parts[1]]
+        checks[e["path"]] = [f"{mark}:{path}" for path in paths] if mark else []
+    specs = list(dict.fromkeys(spec for values in checks.values() for spec in values))
+    present = set()
+    if specs:
         found = git("cat-file", "--batch-check=%(objecttype)",
                     input="".join(spec + "\n" for spec in specs)).stdout.splitlines()
-        return {spec for spec, line in zip(specs, found) if line == "blob"}
-
-    # The current place first; the others only for files not found there.
-    seen = present([specs[0] for _, specs in checks if specs])
-    rest = [(path, specs[1:]) for path, specs in checks if not (specs and specs[0] in seen)]
-    seen |= present([spec for _, specs in rest for spec in specs])
-    return {path for path, specs in rest if not seen.intersection(specs)}
+        present = {spec for spec, value in zip(specs, found) if value == "blob"}
+    return {path for path, values in checks.items() if not present.intersection(values)}
 
 
 def inbox_ended(name, quiet):
     """For a NAME that holds nothing, or the session last bound to a hold
     that ended: say once that it ended, and move the marker."""
+    import json
     sid = session_id()
-    ends = [e for e in ended_holds()
-            if (e["name"] == name if name else sid and e["sessions"][-1] == sid)]
-    if not ends:
+    value = name or sid
+    if not value:
         return False
-    for e in ends:
-        e["commit"] = git("log", "-1", "--format=%H", "--",
-                          str(e["path"].relative_to(REC)), check=False).stdout.strip()
-    end = ends[0]
-    for e in ends[1:]:
-        # Commit ancestry orders ends even when timestamps tie or clocks go backwards.
-        if not end["commit"] or (e["commit"] and git(
-                "merge-base", "--is-ancestor", end["commit"], e["commit"],
-                check=False).returncode == 0):
-            end = e
+    group = "ptt-ended-holder" if name else "ptt-ended-session"
+    try:
+        end = json.loads((git_dir() / group / lookup_key(value)).read_text())
+    except FileNotFoundError:
+        return False
+    end["path"] = REC / end["path"]
     mark_file = inbox_mark_file(end["name"])
-    line = ended_note(end, inbox_mark(end["name"]))
-    if line:
+    if unseen_ends([end]):
+        line = (f"{end['line']} (records {end['commit'][:7]}): {end['name']} holds nothing now; "
+                f"record nothing more as {end['name']}. This session may be cleared.")
         print(f"ptt inbox for {end['name']}: {line}" if quiet else line)
         if ended_rename(end):
             print(ended_rename(end))
@@ -3149,7 +3260,7 @@ def seed_activity():
         if stamp:
             write_holder_or_task_marker("ptt-task-write", directory.name, stamp)
     for name, _, _ in holdings():
-        stamp = last_write(name)
+        stamp = legacy_last_write(name)
         if stamp is not None:
             write_holder_or_task_marker("ptt-holder-write", name, stamp)
     write_status_marker(marker, "1\n")
@@ -3174,7 +3285,7 @@ def seed_ready_waits():
     marker = git_dir() / "ptt-seeded-ready-waits"
     if marker.exists():
         return
-    tasks = infos()
+    tasks = infos(include_archived=True)
     closes = {i["number"]: i["close_event"] for i in tasks if i["close_event"]}
     for task in tasks:
         if task["state"] != "ready" or any("ready_since" in e for e in events(task["dir"])):
@@ -3189,14 +3300,20 @@ def seed_ready_waits():
 
 def cmd_seed_live(a):
     """Backfill live task facts once, under the same records lock as writers."""
+    archive = git_dir() / "ptt-seeded-archived-tasks"
+    if not archive.exists():
+        for _, _, directory in all_tasks(("done", "cancelled")):
+            index_archived_task(directory)
+        write_status_marker(archive, "1\n")
     migrated = git_dir() / "ptt-seeded-handovers"
     if not migrated.exists():
-        handovers({name: sessions[-1] for name, _, sessions in holdings()}, clean=True)
+        handovers({name: sessions[-1] for name, _, sessions in holdings()}, clean=True, legacy=True)
         write_status_marker(migrated, "1\n")
     seed_activity()
     seed_inbox_bases()
     seed_ready_waits()
     seed_endings()
+    seed_end_notices()
     seed_recorded_sessions()
     seed_pending_cleanup()
     marker = git_dir() / "ptt-seeded-task-merges"
@@ -3252,11 +3369,10 @@ def ready_event(changes, close_events):
     return start
 
 
-def waiting_rows(tasks, requests, directory_times=None):
+def waiting_rows(tasks, requests):
     """Actionable steps. The event key matches the inbox item across directory moves."""
     now = time.time()
     by_number = {i["number"]: i["holder"] for i in tasks}
-    close_events = {i["number"]: i["close_event"] for i in tasks if i["close_event"]}
     integrator = role_state("integrator")[0]
 
     def row(item, step, actor, path=None, event=None, report=None, detail=None, review_detail=None):
@@ -3277,7 +3393,7 @@ def waiting_rows(tasks, requests, directory_times=None):
         if step:
             yield row("integrator", step, "user")
         # Older or imported role records may have a pending report for the user.
-        for e in reversed(events(ROLES / "integrator")):
+        for e in reversed(events(ROLES / "integrator", current_hold=True)):
             if e["kind"] == "take":
                 break
             if e["kind"] in ("done", "leave-request"):
@@ -3286,37 +3402,33 @@ def waiting_rows(tasks, requests, directory_times=None):
                           report=(integrator, kind))
                 break
 
-    merged = merged_task_requests(tasks, requests)
+    open_task_requests = {r["task"] for _, r in requests}
     for i in tasks:
         number, holder, directory = i["number"], i["holder"], i["dir"].name
         tag = short_task(number)
-        latest = (directory_times or {}).get(str(i["dir"].relative_to(REC)))
-        for kind, step, path in supervision_items(i, now, latest):
+        for kind, step, path in supervision_items(i, now):
             event = ("tasks", directory, path.name) if path else None
             yield row(f"{tag} {kind}", step, supervisor(number) or "user", path, event,
                       report=(holder, kind) if path else None)
         if i["state"] == "ready":
             yield row(tag, f"ready to take ({i['slug']})", "user",
-                      ready_event(i["ready_changes"], close_events))
+                      i.get("ready_start"))
         if not holder:
             continue
-        headers = merged.get(tid(number))
-        if headers and (pending := pending_done_merge(i, headers)):
-            header, commit = pending
-            request = header.parent.name
-            item = f"{tag} (PR {int(request[:6])} merged as {commit})"
-            yield row(item, "write the done report", holder, header, ("pr", request, header.name))
+        event = i.get("pending_merge")
+        if event and tid(number) not in open_task_requests:
+            request = event["request_dir"]
+            item = f"{tag} (PR {int(event['request'])} merged as {event['merge_commit']})"
+            yield row(item, "write the done report", holder, event["path"], ("pr", request, "0001-request.md"))
         for f in i["amended"]:
             detail = f"amended since your take: {f}; read it with `ptt show {tid(number)}`"
             yield row(f"{tag} amendment {int(f[:4])}", "awaiting adoption", holder, i["dir"] / f,
                       ("tasks", directory, f), detail=detail)
 
-    for area, _, f in sorted(tree("HEAD")):
-        if area != "notes":
-            continue
-        path = REC / "handoff" / "notes" / f
-        if not path.is_file():
-            continue
+    notes = REC / "handoff/notes"
+    files = sorted(p for p in notes.iterdir() if p.name != ".gitkeep" and p.is_file()) if notes.is_dir() else []
+    for path in committed_fields(files):
+        f = path.name
         to = note_recipient(path) or ROOT
         if to == "integrator":
             name, held = integrator, ("role", "integrator")
@@ -3359,42 +3471,60 @@ def live_holders(tasks):
 def status_holders(tasks):
     holders, unread = [], {}
     live = list(live_holders(tasks))
-    recorded = recorded_tools()       # read the events once, not once per holder
-    marks = valid_marks(h["name"] for h, _, _ in live)
-    bases = {h["name"]: inbox_base(h["name"], d, marks) for h, _, d in live}
-    diffs = holder_diffs(set(bases.values()))
+    head, bases = valid_marks(h["name"] for h, _, _ in live) if live else (None, {})
+    diffs = holder_diffs(set(bases.values()), head)
     for identity, held, d in live:
         name = identity["name"]
         items = set()
-        identity["tool"] = session_tool(identity["session_id"], recorded)
+        identity["tool"] = session_tool(identity["session_id"])
         permitted = "any" if identity["role"] else held[1]["tool"]
         _, identity["resume"] = start_lines(f"ptt-resume {name}", name, permitted)
-        base = bases[name]
-        identity["unseen"] = len(news(name, held, base, items=items, diff=diffs[base]))
+        base = bases.get(name)
+        identity["unseen"] = len(news(name, held, base, items=items, diff=diffs.get(base)))
         holders.append(identity)
         unread[name] = items
     return holders, unread
 
 
-@record_cache
-def changed_record_paths():
-    return set(git("diff-index", "--name-only", "-z", "--no-renames", "HEAD",
-                   "--", "tasks", "roles", "handoff/notes", "pr/open").stdout.split("\0"))
+def committed_fields(paths):
+    """Read just these committed blobs together. Worktree edits cannot forge a wait."""
+    from io import BytesIO
+    result = {}
+    batch = []
+    for path in dict.fromkeys(paths):
+        rel = str(path.relative_to(REC))
+        if "\n" in rel:
+            # Git 2.28 batch mode delimits input paths with newlines.
+            blob = git("show", "HEAD:" + rel, check=False)
+            if not blob.returncode:
+                result[path] = parse_front_matter(blob.stdout)[0]
+        else:
+            batch.append((path, rel))
+    if batch:
+        specs = b"".join(os.fsencode("HEAD:" + rel) + b"\n" for _, rel in batch)
+        data = BytesIO(subprocess.check_output(["git", "-C", str(REC), "cat-file", "--batch"],
+                                               input=specs))
+        for path, _ in batch:
+            header = data.readline()
+            if header.endswith(b" missing\n"):
+                continue
+            _, kind, size = header.split()
+            blob = data.read(int(size))
+            data.read(1)
+            if kind == b"blob":
+                result[path] = parse_front_matter(blob.decode())[0]
+    return result
 
 
-def record_since(path):
-    rel = str(path.relative_to(REC))
-    key, place = tree_key(rel)
-    if key[0] == "pr" and place == "merged":
-        return None  # The request header dates its opening, not its move.
-    if tree("HEAD").get(key, (None,))[0] != place:
+def record_since(path, fields=None):
+    if fields is None:
+        fields = committed_fields([path]).get(path, {})
+    if fields.get("event") == "merge" and fields.get("seeded") == "yes":
         return None
-    # A pending edit may remove or forge the recorded timestamp.
-    if rel in changed_record_paths():
-        fields = parse_front_matter(git("show", f"HEAD:{rel}").stdout)[0]
+    if path.parent == REC / "handoff/notes":
+        stamp = fields.get("updated", "")
     else:
-        fields = front_matter(path)[0]
-    stamp = fields.get("updated" if key[0] == "notes" else "date", "")
+        stamp = fields.get("ready_since", fields.get("date", ""))
     if re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", stamp):
         try:
             datetime.fromisoformat(stamp[:-1])
@@ -3404,11 +3534,8 @@ def record_since(path):
 
 
 def records_status():
-    with ThreadPoolExecutor(max_workers=1) as reader:
-        history = reader.submit(recent_task_times)
-        tasks, requests = infos(), open_requests()
-        holders, unread = status_holders(tasks)
-        directory_times = history.result()
+    tasks, requests = infos(), open_requests()
+    holders, unread = status_holders(tasks)
     marked = handovers({h["name"]: h["session_id"] for h in holders})
     for h in holders:
         stamp = marked.get(h["name"])
@@ -3416,11 +3543,12 @@ def records_status():
                          if stamp else None)
     by_name = {h["name"]: h for h in holders}
     rows = []
-    since = {}
-    for r in waiting_rows(tasks, requests, directory_times):
+    waiting = list(waiting_rows(tasks, requests))
+    paths = {r["path"] for r in waiting if r["path"]}
+    fields = committed_fields(sorted(paths))
+    since = {path: record_since(path, fields.get(path, {})) for path in paths}
+    for r in waiting:
         path = r["path"]
-        if path and path not in since:
-            since[path] = record_since(path)
         actor, event = r["actor"], r["event"]
         seen = event not in unread[actor] if actor in unread and event else None
         carry = carry_command = None
@@ -3443,26 +3571,23 @@ def records_status():
     if not integ:
         takeable.append(take_offer("integrator", role_name("integrator", generation + 1), "any"))
     ended = []
-    for e in ended_holds(include_own=True):
-        day = e["date"]
-        if day and day.endswith("Z"):
-            day = datetime.fromisoformat(day[:-1] + "+00:00").astimezone().date().isoformat()
-        if day and 0 <= (date.today() - date.fromisoformat(day)).days < 7:
-            ended.append((e, dict(holder=e["name"], end=e["end"], date=day,
+    for e in sorted(journal_entries(), key=end_order):
+        if recent_end(e):
+            e["path"] = REC / e["path"]
+            ended.append((e, dict(holder=e["name"], end=e["end"], date=end_day(e["date"]),
                                   session_name=e["session_name"],
                                   ended_session_name=e["ended_session_name"])))
     unseen = unseen_ends([e for e, _ in ended])
-    recorded = recorded_tools() if unseen else None
     for e, entry in ended:
         entry["seen"], entry["carry_command"] = e["path"] not in unseen, None
         if not entry["seen"] and e["sessions"][-1]:
-            tool = session_tool(e["sessions"][-1], recorded)
+            tool = session_tool(e["sessions"][-1], e["tool"])
             entry["carry_command"] = dict(tool=tool, text=INBOX_COMMANDS.get(tool))
     ended = [entry for _, entry in ended]
-    return dict(format=1, nudges=nudges_on(), rows=rows, holders=holders, ended=ended,
+    return dict(format=2, nudges=nudges_on(), rows=rows, holders=holders, ended=ended,
                 tasks=[dict(id=tid(i["number"]), slug=i["slug"], state=i["state"],
                             holder=i["holder"], depends=list(map(tid, i["depends"])),
-                            blocked_by=list(map(tid, i.get("blocked_by", [])))) for i in tasks],
+                            blocked_by=list(map(tid, i.get("blocked_by", [])))) for i in tasks if i["place"] == "open"],
                 takeable=takeable, requests=[dict(number=int(d.name[:6]), title=r["title"],
                     task=r["task"], repo=r["repo"], step=r["step"], kind=r["kind"],
                     author=r["author"], requester=r["requester"], writer=r["writer"],
@@ -3470,8 +3595,8 @@ def records_status():
                     for d, r in requests])
 
 
-def project_status():
-    if not (REC.parent / "test-runs").is_dir():
+def project_status(cleanup=False):
+    if not cleanup or not (REC.parent / "test-runs").is_dir():
         return records_status()
     tool = sibling("test-run")
     with ThreadPoolExecutor(max_workers=1) as pool:
@@ -3515,9 +3640,9 @@ def decision_line(detail):
 
 def cmd_status(a):
     import json
-    state = project_status()
+    state = project_status(getattr(a, "cleanup", False))
     if a.json:
-        # Format 1 readers expect both stance fields, including on direct decisions.
+        # Include both stance fields on direct decisions as well.
         for row in state["rows"]:
             detail = row["detail"]
             if detail and "review" in detail and "author" not in detail:
@@ -3574,9 +3699,9 @@ def cmd_inbox(a):
         if not inbox_ended(name, a.quiet) and not a.quiet:
             print(f"{name} holds nothing")
         return
-    d = ROLES / held[1] if held[0] == "role" else held[1]["dir"]
-    head = head_commit()
-    new = news(name, held, inbox_base(name, d))
+    head, bases = valid_marks([name])
+    base = bases.get(name)
+    new = news(name, held, base, diff=holder_diffs({base}, head)[base])
     if a.quiet:
         if new:
             print(f"ptt inbox for {name} (new in the records since it last looked):")
@@ -3606,9 +3731,10 @@ MUTATING = {"take", "resume", "leave", "approve-leave", "free", "mktask", "ready
             "done", "close", "reopen", "cancel", "record", "pr-move", "seed-live"}
 
 
-def check_format():
+def check_format(include_archived=False):
     """Refuse records this ptt would misread rather than silently ignore them."""
-    old = [d for place in PLACES for d in sorted((TASKS / place).glob("[0-9]*-*"))
+    places = PLACES if include_archived else ("open",)
+    old = [d for place in places for d in sorted((TASKS / place).glob("[0-9]*-*"))
            if d.is_dir()]
     need(not old, f"{old[0].relative_to(REC) if old else ''}: a task directory in an earlier "
          "Partitur format (no T prefix); rename each to T<number>-<slug> and write its "
@@ -3618,7 +3744,7 @@ def check_format():
          "format; the designer is now the holder of task T0000. Move them out of the "
          "records' tasks and roles (for example to an archive directory), then record the "
          "change")
-    need(any(n == ROOT for _, n, _ in all_tasks()),
+    need(any(n == ROOT for _, n, _ in all_tasks(("open",))),
          f"the root design task T{ROOT} (tasks/open/T{ROOT}-design/) is missing; "
          "run Partitur's install for this project")
 
@@ -3659,7 +3785,7 @@ def run_main():
         return p
     add("seed-live")
     add("who")
-    add("status", json=dict(action="store_true"))
+    add("status", json=dict(action="store_true"), cleanup=dict(action="store_true"))
     add("nudges")
     sub.choices["nudges"].add_argument("state", nargs="?", choices=("on", "off"))
     add("whoami")
@@ -3705,15 +3831,12 @@ def run_main():
     if a.cmd in ("record", "pr-move") and a.as_:
         a.message += f" (by {a.as_})"
     need((REC / ".git").exists(), f"{REC} is not the records repository (no .git)")
-    own = subprocess.run(["git", "-C", str(REC), "rev-parse", "--absolute-git-dir"],
-                         capture_output=True, text=True).stdout.strip()
-    need(Path(own).resolve() == git_dir(), "ptt runs only in the primary checkout of the "
-         "records repository, not in a linked worktree: all sessions must share one state")
+    git_dir()  # Validate the checkout before accessing any records or markers.
     run = globals()["cmd_" + a.cmd.replace("-", "_")]
     writing = a.cmd in MUTATING or (a.cmd == "handover" and not a.check)
     with lock() if writing else nullcontext():
         clear_record_caches()
-        check_format()
+        check_format(include_archived=a.cmd == "seed-live" or (a.cmd == "tasks" and a.all))
         if a.cmd in MUTATING:
             actor = a.name if a.cmd in ("leave", "resume") else getattr(a, "as_", None)
             if a.cmd not in ("take", "resume"):

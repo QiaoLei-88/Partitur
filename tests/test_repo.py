@@ -407,8 +407,10 @@ class Repo(unittest.TestCase):
     def test_brief_reads_the_holders_scope_before_reporting(self):
         """T0017 amendment 0002: a user-only briefing, without new records."""
         text = " ".join((ROOT / "project/skills/ptt-brief/SKILL.md.in").read_text().split())
+        self.assertIn("`<records>/bin/ptt status --cleanup`",
+                      (ROOT / "project/skills/ptt-status/SKILL.md.in").read_text())
         for phrase in ("`<records>/bin/ptt whoami`", "If no holder is bound here",
-                       "`<records>/bin/ptt status`",
+                       "`<records>/bin/ptt status --cleanup`",
                        "`<records>/bin/ptt inbox`", "Designer:", "Integrator:",
                        "Task holder:", "Read the status records and notes",
                        "`<records>/bin/pr show N`",
