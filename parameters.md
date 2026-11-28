@@ -132,7 +132,14 @@ may have changed. Readers also refresh on a slow heartbeat for changes
 to run directories, code repositories, the clock, uncommitted records,
 and writes that bypass `ptt` (including plain Git in the records).
 
-When `ptt pr-move N merged` moves a request for an open task, the same
+Use `ptt pr-settle merged N` or `ptt pr-settle closed N` for a decided
+request. The deprecated `ptt pr-move N merged|closed` spelling remains
+available to sessions using older skills. Before removing it, check for
+known sessions still using those skills and extend the transition if needed.
+Removal requires a separate decision after at least one full release cycle
+from the first published deprecation notice.
+
+When `ptt pr-settle merged N` moves a request for an open task, the same
 records commit adds `MMMM-merge.md` in that task directory. Its `request`,
 `request_dir` and `merge_commit` identify the moved request and code merge.
 The move subject supplies the commit, followed by the decision's `merge_commit`

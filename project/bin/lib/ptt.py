@@ -57,8 +57,8 @@ task; a task is given by its ID, `T0007` (also `0007` or `7`), sub-task
   ptt reopen TASK --as NAME --reason TEXT   supervisor: reject the report
   ptt cancel TASK --as NAME --reason TEXT   supervisor: cancel a task nobody holds
   ptt seed-live                    install --update backfills live task records and holder markers
-  ptt pr-move N merged|closed -m MESSAGE [--merge-commit SHA] [--as NAME]
-                                   integrator: move a decided request, recorded at once
+  ptt pr-settle merged|closed N -m MESSAGE [--merge-commit SHA] [--as NAME]
+                                   integrator: record a decided request as merged or closed
   ptt record -m MESSAGE [--as NAME] PATH...
                                    commit exactly these paths of the records repository
                                    (request messages, status.md, handoff/integrator.md), under
@@ -250,7 +250,7 @@ def check_session(name):
 
 
 MUTATING = {"take", "resume", "leave", "approve-leave", "free", "mktask", "ready", "amend", "adopt",
-            "done", "close", "reopen", "cancel", "record", "pr-move", "seed-live"}
+            "done", "close", "reopen", "cancel", "record", "pr-settle", "seed-live"}
 
 
 def check_format(include_archived=False):
@@ -335,9 +335,16 @@ def run_main():
     add("close", "task", as_=True)
     add("reopen", "task", as_=True, reason=dict(required=True))
     add("cancel", "task", as_=True, reason=dict(required=True))
-    p = sub.add_parser("pr-move")
-    p.add_argument("request")
-    p.add_argument("to", choices=("merged", "closed"))
+    # Only an explicit legacy invocation gets the old usage and argument order.
+    if sys.argv[1:2] == ["pr-move"]:
+        p = sub.add_parser("pr-move")
+        p.add_argument("request")
+        p.add_argument("to", choices=("merged", "closed"))
+        p.set_defaults(cmd="pr-settle")
+    else:
+        p = sub.add_parser("pr-settle")
+        p.add_argument("to", choices=("merged", "closed"))
+        p.add_argument("request")
     p.add_argument("--merge-commit", metavar="SHA", help="merge commit if absent from the message and decision")
     p.add_argument("-m", "--message", required=True)
     p.add_argument("--as", dest="as_", help="the writer's holder name, added to the message")
@@ -351,7 +358,7 @@ def run_main():
         if HOOK.get("skip"):
             return
         os.environ["PTT_SESSION_ID"] = os.environ.get("PTT_SESSION_ID") or sid
-    if a.cmd in ("record", "pr-move") and a.as_:
+    if a.cmd in ("record", "pr-settle") and a.as_:
         a.message += f" (by {a.as_})"
     need((REC / ".git").exists(), f"{REC} is not the records repository (no .git)")
     git_dir()  # Validate the checkout before accessing any records or markers.

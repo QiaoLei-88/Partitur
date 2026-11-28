@@ -78,7 +78,7 @@ repository, and a table maps repositories to checkouts and main branches
 10. **Merge.** `--no-ff`, only after the main branch is checked again to be
     an ancestor of the head, with the message `Merge <branch> (pr NNNNNN)`;
     the request directory is then moved and recorded in one step
-    (`ptt pr-move`) (C10, C18, F11).
+    (`ptt pr-settle merged N`) (C10, C18, F11).
 11. **Cleanup** after a cooldown: worktrees, branches, recovery tags;
     rejected heads kept as `archive/pr-NNNNNN` (C11). Run records have no
     cooldown: once the request is decided, each session offers to remove
