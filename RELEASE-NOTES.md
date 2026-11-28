@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Closing, cancelling or leaving a hold records its end in a seven-day
+  journal. Updates initialize the journal from recent endings.
+
 - A holder’s next records write removes its handover immediately. Updating
   a project checks existing handovers against their legacy history once.
 

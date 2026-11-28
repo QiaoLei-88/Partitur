@@ -2160,6 +2160,35 @@ else:
         self.ptt("leave", worker, session="W")
         check_inboxes(f"waits on you: T1.1 leave request: {worker} asks to leave")
 
+    def test_ending_journal_survives_moves_and_backfills_only_recent_ends(self):
+        designer = self.designer()
+        task = self.task("ended", designer)
+        holder = self.ptt("take", task, session="W").stdout.strip()
+        self.ptt("free", task, "--as", designer, "--reason", "gone", "--force")
+        journal = self.rec / ".git/ptt-ended.json"
+        first, = json.loads(journal.read_text())
+        self.assertEqual(first["name"], holder)
+        self.assertEqual(first["commit"], run("git", "-C", self.rec, "rev-parse", "HEAD").stdout.strip())
+        self.ptt("cancel", task, "--as", designer, "--reason", "withdrawn")
+        rows = json.loads(journal.read_text())
+        self.assertEqual([e["end"] for e in rows], ["freed", "cancelled"])
+        self.assertTrue(all((self.rec / e["path"]).is_file() for e in rows))
+
+        old_task = self.task("old", designer)
+        self.ptt("take", old_task)
+        self.ptt("free", old_task, "--as", designer, "--force", "--reason", "old",
+                 env=dict(os.environ, GIT_COMMITTER_DATE="2010-01-01T00:00:00Z"))
+        self.assertEqual(json.loads(journal.read_text()), rows)
+        journal.unlink()
+        self.ptt("seed-live")
+        recovered = json.loads(journal.read_text())
+        self.assertEqual([(e["name"], e["end"], e["path"]) for e in recovered],
+                         [(e["name"], e["end"], e["path"]) for e in rows])
+        self.assertEqual(json.loads(self.ptt("status", "--json").stdout)["ended"][0]["holder"], holder)
+        before = journal.read_bytes()
+        self.ptt("seed-live")
+        self.assertEqual(journal.read_bytes(), before)
+
     def test_status_user_supervision_and_recent_ends(self):
         from datetime import date, timedelta
         designer = self.designer()
