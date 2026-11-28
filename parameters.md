@@ -47,6 +47,8 @@ Changing one of these means changing the tools or skills that use it.
 | Handover markers | `<records>/.git/ptt-handover/<holder name>`: left at a quiet point (`ptt handover`), orders the list of `ptt resume` without a name; lapse by events; not committed | G19 |
 | Handed-over conversation titles | In the bound session, `ptt handover NAME` prints `/rename` with the recorded session name's hash replaced by `handed`. The user sets the title before opening a fresh session. Titles may repeat. Only the displayed title changes; the binding and marker keep their usual lifetime. In Antigravity the title is internal to the conversation. | G19 |
 | Records lock | `<records>/.git/ptt.lock.d/`: names its owner (machine, process, start); removed only when the owner is known gone (`ptt unlock`) | F11 |
+| Task activity | `<records>/.git/ptt-task-write/<task directory name>` holds the Unix commit time of the last write in that open directory, including a designer's amendment. Missing means the last task write is unknown. |
+| Holder activity | `<records>/.git/ptt-holder-write/<holder name>` holds the Unix commit time of the last records write attributed to that holder. Missing means the holder's last write is unknown. |
 | Inbox markers | `<records>/.git/ptt-inbox/<holder name>`: the records commit a holder last looked at, moved only by its bound session (or a session without an ID); not committed | G17, G23 |
 | Holder names | `designer-g<N>` (holders of `T0000`), `integrator-<N>`, `<kind>-<task ID>` (`track-T0007.1`), then `-2`, `-3` for later holders | G2 |
 | Stale holder | no record for 7 days, listed for the supervisor | G6 |

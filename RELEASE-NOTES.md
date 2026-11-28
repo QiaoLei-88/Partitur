@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Records writes keep separate timestamps for changes in open tasks and
+  for the holders who made them. An update preserves old inactivity
+  dates when it initializes these timestamps.
+
 - Each project's designer should state in its rules what verification
   runs at a new request's head. The submit skill uses that rule and cites
   the run.

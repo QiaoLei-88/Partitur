@@ -932,6 +932,29 @@ else:
         self.assertIn("is held", self.refused("cancel", n, "--as", d, "--reason", "x")
                       .replace("not finished", "is held"))
 
+    def test_upgrade_preserves_task_and_holder_activity(self):
+        designer = self.designer()
+        number = self.task("slow", designer, kind="worker")
+        old = dict(os.environ, GIT_COMMITTER_DATE="2020-01-01T00:00:00Z")
+        holder = self.ptt("take", number, env=old).stdout.strip()
+        marks = self.rec / ".git"
+        task_time = marks / "ptt-task-write/T0001-slow"
+        holder_time = marks / "ptt-holder-write" / holder
+        self.assertEqual(task_time.read_text(), "1577836800\n")
+        self.assertEqual(holder_time.read_text(), task_time.read_text())
+        task_time.unlink()
+        holder_time.unlink()
+        self.ptt("seed-live")
+        self.assertEqual(task_time.read_text(), "1577836800\n")
+        self.assertEqual(holder_time.read_text(), task_time.read_text())
+        self.assertIn(f"no record from {holder}", self.ptt("inbox", designer).stdout)
+        self.ptt("amend", number, "--as", designer, "--text", "new scope")
+        self.assertGreater(int(task_time.read_text()), 1577836800)
+        self.assertEqual(holder_time.read_text(), "1577836800\n")
+        self.assertIn("last 7 days", self.refused("free", number, "--as", designer, "--reason", "stale"))
+        self.ptt("seed-live")
+        self.assertEqual(holder_time.read_text(), "1577836800\n")
+
     def test_stale_holder_is_listed_and_blocks(self):
         d = self.designer()
         n = self.task("slow", d)

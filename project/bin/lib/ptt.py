@@ -56,7 +56,7 @@ task; a task is given by its ID, `T0007` (also `0007` or `7`), sub-task
   ptt close TASK --as NAME         supervisor: accept the report; the hold ends
   ptt reopen TASK --as NAME --reason TEXT   supervisor: reject the report
   ptt cancel TASK --as NAME --reason TEXT   supervisor: cancel a task nobody holds
-  ptt seed-live                    install --update runs this to backfill pending task merges
+  ptt seed-live                    install --update backfills live task records and holder markers
   ptt pr-move N merged|closed -m MESSAGE [--as NAME]
                                    integrator: move a decided request, recorded at once
   ptt record -m MESSAGE [--as NAME] PATH...
@@ -500,7 +500,33 @@ def remove_handover(path):
     STATUS_CHANGED = True
 
 
-def record(message, add=(), remove=(), created=(), undo=None, prepare=None):
+def write_holder_or_task_marker(group, name, value):
+    directory = git_dir() / group
+    directory.mkdir(exist_ok=True)
+    write_status_marker(directory / name, str(value) + "\n")
+
+
+def record_activity(message, changes, stamp):
+    # Read attribution the same way as the legacy search, including at take,
+    # where the new holder is named in the subject before it is bound.
+    holder = r"(?:designer-g\d+|integrator-\d+|(?:worker|track|design)-T\d+(?:\.\d+)*(?:-\d+)?)"
+    for name in set(re.findall(r"by (" + holder + r")(?![A-Za-z0-9.-])", message)):
+        write_holder_or_task_marker("ptt-holder-write", name, stamp)
+    directories = set()
+    for change in changes:
+        for path in change.split("\t")[1:]:
+            # Quoted Git paths still begin with the literal ASCII task prefix.
+            parts = path.lstrip('"').split("/", 3)
+            if len(parts) == 4 and parts[:2] == ["tasks", "open"] and TASK_DIR.fullmatch(parts[2]):
+                directories.add(parts[2])
+    for name in directories:
+        if (TASKS / "open" / name).is_dir():
+            write_holder_or_task_marker("ptt-task-write", name, stamp)
+        else:
+            (git_dir() / "ptt-task-write" / name).unlink(missing_ok=True)
+
+
+def record(message, add=(), remove=(), created=(), undo=None, prepare=None, activity=True):
     """Commit exactly `add` and `remove` (paths in the working tree, files or
     directories) as one commit, leaving everything else staged alone. The
     caller holds the lock. If staging or committing fails, `undo` runs, or
@@ -546,9 +572,11 @@ def record(message, add=(), remove=(), created=(), undo=None, prepare=None):
         raise
     STATUS_CHANGED = True
     clear_record_caches()
-    commit = git("rev-parse", "--short", "HEAD").stdout.strip()
+    commit, stamp = git("show", "-s", "--format=%h %ct", "--no-notes", "HEAD").stdout.split()
     changes = git("diff-tree", "--root", "--no-commit-id", "--name-status", "-r", "-M",
                   commit).stdout.splitlines()
+    if activity:
+        record_activity(message, changes, stamp)
     listed = [line.replace("\t", " ", 1).replace("\t", " -> ") for line in changes[:10]]
     if len(changes) > 10:
         listed.append(f"... ({len(changes)} files total)")
@@ -723,13 +751,13 @@ def write_event(d, kind, fields, body=""):
     return path
 
 
-def add_event(d, kind, fields, body, message, also=()):
+def add_event(d, kind, fields, body, message, also=(), *, activity=True):
     """Write the next event in d and commit it, with the new files in `also`;
     the caller holds the lock."""
     new_dir = [] if d.exists() else [d]
     d.mkdir(parents=True, exist_ok=True)
     path = write_event(d, kind, fields, body)
-    record(message, add=[path, *also], created=[path, *also, *new_dir])
+    record(message, add=[path, *also], created=[path, *also, *new_dir], activity=activity)
     return path
 
 
@@ -2914,8 +2942,32 @@ def pending_done_merge(task, headers):
     return header, moved_merge_commit(number, subject, header.parent)
 
 
+def seed_activity():
+    marker = git_dir() / "ptt-seeded-activity"
+    if marker.exists():
+        return
+    for task in infos():
+        if task["place"] != "open":
+            continue
+        directory = task["dir"]
+        # A prior installation may already have backfilled a merge event.
+        # Importing history is not evidence that the task is active today.
+        exclusions = [":(exclude)" + str(e["path"].relative_to(REC))
+                      for e in events(directory) if e.get("seeded") == "yes" and e["kind"] == "merge"]
+        stamp = git("log", "-1", "--format=%ct", "--", str(directory.relative_to(REC)),
+                    *exclusions, check=False).stdout.strip()
+        if stamp:
+            write_holder_or_task_marker("ptt-task-write", directory.name, stamp)
+    for name, _, _ in holdings():
+        stamp = last_write(name)
+        if stamp is not None:
+            write_holder_or_task_marker("ptt-holder-write", name, stamp)
+    write_status_marker(marker, "1\n")
+
+
 def cmd_seed_live(a):
     """Backfill live task facts once, under the same records lock as writers."""
+    seed_activity()
     marker = git_dir() / "ptt-seeded-task-merges"
     if marker.is_file():
         return
@@ -2933,7 +2985,7 @@ def cmd_seed_live(a):
             continue
         fields = dict(merge_fields(directory, commit), seeded="yes")
         add_event(task["dir"], "merge", fields, "",
-                  f"task {tid(task['number'])}: backfill merged request {directory.name[:6]}")
+                  f"task {tid(task['number'])}: backfill merged request {directory.name[:6]}", activity=False)
     write_status_marker(marker, "1\n")
 
 
