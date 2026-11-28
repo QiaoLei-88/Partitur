@@ -56,3 +56,8 @@ PARTITUR_TEST_SUBPROCESS=1 python3 -m unittest discover -s tests
   with `git rev-list --count <tested-commit>..master`.
 - At the head of a request changing `ptt.main()`, a tool entry script, the
   tool loader, or the records lock.
+
+The entry point includes `run_main()`: argument and hook input handling, the
+primary records checkout check, command dispatch, and acquisition of the
+writer lock. A records-lock change includes its location, owner identity,
+acquisition, release, stale-owner recovery, and refusal or force behavior.
