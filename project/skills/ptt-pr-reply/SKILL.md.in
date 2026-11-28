@@ -67,8 +67,10 @@ file, review timing); a reply pins the new head and returns the request to
    SHA map, and a `git range-diff <base>..<old head> <base>..<new head>`
    summary.
    For the reply's head, apply this project's verification rules to what
-   changed since the cited run. Cite both that run and the run covering
-   the changes, with their tested commits.
+   changed since the cited run. Where the project provides `tests/select`,
+   use its documented comparison against the tested commit. Otherwise
+   follow the project's own selection rule. Cite both runs with the commits
+   they tested.
 2. Write `MMMM-reply.md` at the next number. Cite the decision, state whether
    it was implemented as approved, and list only departures by comment ID.
    List `MMMM-*` again; if another file has your number and is already
