@@ -2283,6 +2283,95 @@ else:
         (self.rec / "project-code").write_text("changed\n")
         self.assertIn("/rename prtr-trck-t1-closed-2", self.ptt("inbox", session="W").stdout)
 
+    def test_status_token_covers_writing_commands(self):
+        def status():
+            return json.loads(self.ptt("status", "--json").stdout)
+
+        token = Path(status()["status_token_path"])
+        self.assertTrue(token.is_absolute())
+        self.assertFalse(token.exists())
+        commands = set()
+
+        def observe(*args, session=None, changes_token=True):
+            with self.subTest(args=args):
+                commands.add(args[0])
+                before = status()
+                old = token.read_bytes() if token.exists() else None
+                result = self.ptt(*args, session=session).stdout.strip()
+                new = token.read_bytes()
+                if status() != before:
+                    self.assertNotEqual(old, new, "status changed without a new token")
+                self.assertEqual(old != new, changes_token)
+                return result
+
+        d = observe("take", "designer", session="D")
+        charter = Path(observe("mktask", "probe", "--as", d))
+        self.fill(charter)
+        observe("ready", "1", "--as", d)
+        holder = observe("take", "1", session="W")
+        observe("amend", "1", "--as", d, "--text", "more")
+        observe("inbox", "--quiet", session="W")
+        observe("inbox", "--quiet", session="W", changes_token=False)
+        observe("adopt", "1", "3", "--as", holder)
+        observe("handover", holder, session="W")
+        observe("resume", holder, session="X")
+        observe("leave", holder)
+        observe("approve-leave", "1", "--as", d)
+        observe("inbox", "--quiet", session="X")  # the ended holder's mark
+        holder = observe("take", "1")
+        observe("done", "1", "--as", holder)
+        observe("reopen", "1", "--as", d, "--reason", "more work")
+        observe("done", "1", "--as", holder)
+        observe("close", "1", "--as", d)
+
+        charter = Path(observe("mktask", "another", "--as", d))
+        self.fill(charter)
+        observe("ready", "2", "--as", d)
+        observe("take", "2")
+        observe("free", "2", "--as", d, "--reason", "gone", "--force")
+        observe("cancel", "2", "--as", d, "--reason", "withdrawn")
+        observe("handover", d, session="D")
+        pins = self.request_pins()
+        request = self.rec / "pr/open/000001-example/0001-request.md"
+        request.parent.mkdir(parents=True)
+        request.write_text(f"---\n{pins}\n---\n")
+        observe("record", "-m", "submit", str(request), "--as", d)
+        observe("resume")  # removes the handover made stale by the record
+        observe("pr-move", "1", "closed", "-m", "withdraw")
+        observe("nudges", "off")
+        (self.rec / ".git/ptt.lock.d").mkdir()
+        observe("unlock", "--force", changes_token=False)
+
+        for args in (("status",), ("who",), ("whoami", d), ("show", "1"), ("tasks",),
+                     ("nudges",), ("resume",)):
+            observe(*args, changes_token=False)
+        tool = load_tool(self.rec / "bin", "ptt")
+        self.assertEqual(commands, {name[4:].replace("_", "-") for name in tool
+                                    if name.startswith("cmd_")})
+
+    def test_status_token_published_after_resume_even_on_error(self):
+        holder = self.ptt("take", "designer", session="D").stdout.strip()
+        self.ptt("handover", holder, session="D")
+        token = Path(json.loads(self.ptt("status", "--json").stdout)["status_token_path"])
+        marker = self.rec / ".git/ptt-handover" / holder
+        old = token.read_bytes()
+        tool = load_tool(self.rec / "bin", "ptt")
+        unlink = Path.unlink
+
+        def remove(path, *args, **kwargs):
+            if path == marker:
+                self.assertEqual(token.read_bytes(), old)
+                unlink(path)
+                raise OSError("error after removing handover")
+            return unlink(path, *args, **kwargs)
+
+        with patch.dict(os.environ, self.env(session="X"), clear=True), \
+                patch("sys.argv", ["ptt", "resume", holder]), patch.object(Path, "unlink", remove):
+            with self.assertRaisesRegex(OSError, "error after removing handover"):
+                tool["run_main"]()
+        self.assertFalse(marker.exists())
+        self.assertNotEqual(token.read_bytes(), old)
+
     def test_status_reports_live_handovers_without_touching_markers(self):
         integrator = self.ptt("take", "integrator", session="I").stdout.strip()
         designer = self.ptt("take", "designer", session="D").stdout.strip()

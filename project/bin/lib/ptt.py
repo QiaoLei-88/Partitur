@@ -176,7 +176,7 @@ import subprocess
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import date, datetime, timezone
 from functools import lru_cache
 from pathlib import Path
@@ -457,6 +457,48 @@ ACTOR = None                       # the holder this command writes as, when kno
 HOOK = {}                          # the prompt hook event's format and whether to skip it
 
 
+# A command can commit, announce nudges, and only then remove a marker.
+# Publish once, after its last change, including on an error exit.
+STATUS_CHANGED = False
+
+
+def status_token_path():
+    return git_dir() / "ptt-status-token"
+
+
+def replace_text(path, text):
+    """Readers on either machine see one complete value, even with concurrent writers."""
+    tmp = path.with_name(f".ptt-{os.urandom(16).hex()}.tmp")
+    stream = tmp.open("x")
+    try:
+        with stream:
+            stream.write(text)
+        tmp.replace(path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
+def write_status_marker(path, text):
+    global STATUS_CHANGED
+    try:
+        if path.read_bytes() == text.encode():
+            return
+    except FileNotFoundError:
+        pass
+    replace_text(path, text)
+    STATUS_CHANGED = True
+
+
+def remove_handover(path):
+    global STATUS_CHANGED
+    try:
+        path.unlink()
+    except FileNotFoundError:
+        return
+    STATUS_CHANGED = True
+
+
 def record(message, add=(), remove=(), created=(), undo=None, prepare=None):
     """Commit exactly `add` and `remove` (paths in the working tree, files or
     directories) as one commit, leaving everything else staged alone. The
@@ -466,6 +508,7 @@ def record(message, add=(), remove=(), created=(), undo=None, prepare=None):
     it does.
     The commit's changed files are reported with its id, so that callers
     cite records as written, never inferred."""
+    global STATUS_CHANGED
     import shutil
     if ACTOR and ACTOR != "user" and not re.search(rf"by {re.escape(ACTOR)}\b(?![.-])", message):
         message += f" (by {ACTOR})"
@@ -500,6 +543,7 @@ def record(message, add=(), remove=(), created=(), undo=None, prepare=None):
         if isinstance(err, RuntimeError):
             die(f"commit failed, nothing recorded: {err}")
         raise
+    STATUS_CHANGED = True
     clear_record_caches()
     commit = git("rev-parse", "--short", "HEAD").stdout.strip()
     changes = git("diff-tree", "--root", "--no-commit-id", "--name-status", "-r", "-M",
@@ -1217,7 +1261,7 @@ def handovers(bindings, *, clean=False):
             valid.update(unchanged_handovers(head, pending))
     if clean:
         for name in names - valid:
-            (directory / name).unlink(missing_ok=True)
+            remove_handover(directory / name)
     return {name: markers[name][1] for name in valid}
 
 
@@ -1607,6 +1651,7 @@ def cmd_handover(a):
     resume NAME`. Only the session bound to NAME does. With --check, print
     the size facts of NAME's session instead (NAME defaults to the holder
     bound to this session) and write nothing."""
+    global STATUS_CHANGED
     if a.check:
         name = a.name or bound_here()
         need(name, "no holder is bound to this session; name one: ptt handover --check NAME")
@@ -1620,9 +1665,10 @@ def cmd_handover(a):
     need(not sid or not sessions or sessions[-1] in (sid, None),
          f"{a.name} is bound to another session; only that session leaves its handover")
     handover_dir().mkdir(exist_ok=True)
-    (handover_dir() / a.name).write_text(
-        f"session={(sessions[-1] if sessions else '') or ''}\n"
-        f"commit={git('rev-parse', 'HEAD').stdout.strip()}\ntime={time.time()}\n")
+    marker = (f"session={(sessions[-1] if sessions else '') or ''}\n"
+              f"commit={git('rev-parse', 'HEAD').stdout.strip()}\ntime={time.time()}\n")
+    replace_text(handover_dir() / a.name, marker)
+    STATUS_CHANGED = True
     if sid and sessions and sessions[-1] == sid:
         name = session_name_of(directory)
         if name:
@@ -1653,7 +1699,7 @@ def cmd_resume(a):
         return
     fields = dict(by=a.name, **bind(a.name))
     add_event(d, "resume", fields, "", f"{what}: {a.name} continues in a new session")
-    (handover_dir() / a.name).unlink(missing_ok=True)
+    remove_handover(handover_dir() / a.name)
     print(f"this session is {a.name}")
     show_session_name(fields.get("session_name"))
     bind_note(a.name)
@@ -2303,7 +2349,7 @@ def unseen(name, held, d):
 
 def cmd_nudges(a):
     if a.state:
-        (git_dir() / "ptt-nudges").write_text(a.state + "\n")
+        write_status_marker(git_dir() / "ptt-nudges", a.state + "\n")
     print(f"nudges {'on' if nudges_on() else 'off'}")
 
 
@@ -2734,7 +2780,7 @@ def inbox_ended(name, quiet):
         print(f"{end['line']}; {end['name']} holds nothing now")
     if sid == end["sessions"][-1]:
         mark_file.parent.mkdir(exist_ok=True)
-        mark_file.write_text(head_commit() + "\n")
+        write_status_marker(mark_file, head_commit() + "\n")
     return True
 
 
@@ -2754,7 +2800,7 @@ def inbox_moved(quiet):
                     f"holds nothing now; record nothing more as {name}, and close it.")
             print(f"ptt inbox for {name}: {line}" if quiet else line)
             flag.parent.mkdir(exist_ok=True)
-            flag.write_text(commit + "\n")
+            write_status_marker(flag, commit + "\n")
             return True
     return False
 
@@ -3117,6 +3163,7 @@ def cmd_status(a):
             detail = row["detail"]
             if detail and "review" in detail and "author" not in detail:
                 detail.update(author="none", disputed=[])
+        state["status_token_path"] = str(status_token_path())
         print(json.dumps(state, ensure_ascii=False))
         return
     print("Waiting on the user")
@@ -3191,9 +3238,9 @@ def cmd_inbox(a):
             print(f"this session is not bound to {name}: these items stay new "
                   f"for {name}'s own session")
         return
-    mark = git_dir() / "ptt-inbox" / name
+    mark = inbox_mark_file(name)
     mark.parent.mkdir(exist_ok=True)
-    mark.write_text(head + "\n")
+    write_status_marker(mark, head + "\n")
 
 
 MUTATING = {"take", "resume", "leave", "approve-leave", "free", "mktask", "ready", "amend", "adopt",
@@ -3237,7 +3284,7 @@ def main():
 
 
 def run_main():
-    global ACTOR
+    global ACTOR, STATUS_CHANGED
     ap = argparse.ArgumentParser(prog="ptt", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -3303,19 +3350,20 @@ def run_main():
     need(Path(own).resolve() == git_dir(), "ptt runs only in the primary checkout of the "
          "records repository, not in a linked worktree: all sessions must share one state")
     run = globals()["cmd_" + a.cmd.replace("-", "_")]
-    if a.cmd in MUTATING:
-        with lock():
-            clear_record_caches()
-            check_format()
+    with lock() if a.cmd in MUTATING else nullcontext():
+        clear_record_caches()
+        check_format()
+        if a.cmd in MUTATING:
             actor = a.name if a.cmd in ("leave", "resume") else getattr(a, "as_", None)
             if a.cmd not in ("take", "resume"):
                 check_session(None if actor == "user" else actor)
             ACTOR = actor or bound_here()
+        STATUS_CHANGED = False
+        try:
             run(a)
-    else:
-        clear_record_caches()
-        check_format()
-        run(a)
+        finally:
+            if STATUS_CHANGED:
+                replace_text(status_token_path(), os.urandom(16).hex() + "\n")
 
 
 if __name__ == "__main__":
