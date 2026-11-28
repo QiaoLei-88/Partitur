@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Before reporting done or leaving, holders show both the disk inventory
+  and their own outstanding entries, then record the cleanup decisions and
+  results. A supervisor checks both outcomes before closing a task.
+  `ptt done` now confirms the report without repeating the cleanup inventory.
+- Holders record what they start outside Partitur in their status record.
+  Handover checks those entries and resume reports what is still open.
 - Requests and replies pinning a head now refuse commit messages with a
   subject longer than 72 characters or a body line longer than 100.
 - The rules block asks sessions to refuse an abnormal, rare input that is
@@ -25,7 +31,6 @@
   protocol through completion.
 - `ptt status` reports run cleanup counts per holder in the terminal and JSON.
 - `test-run gc` measures proposed runs in one pass. Other runs are listed without sizes.
-- `ptt done` prints the reporting holder's run cleanup commands for a user decision.
 - `ptt status` compares holders' inbox marks in one Git call and reuses
   recent history to report wait times faster on large projects.
 - Task and role events now record UTC time in `date:`. Recording a changed

@@ -112,9 +112,10 @@ Status resolves their heads and citations, and counts
 uncited runs of concluded heads or cited ones with a valid declared build
 directory still present. It checks declared paths directly. It never walks
 a run tree, infers directories, or measures sizes. The row disappears when
-the last such candidate is gone. On demand, `ptt done` and `test-run gc`
-also discover inferred directories and measure eligible candidates. All three
-use the installed sibling `test-run` for inventory decisions.
+the last such candidate is gone. For a detailed inventory, `test-run gc`
+discovers inferred build directories and measures eligible candidates on
+demand. Both the status counts and the detailed inventory use the installed
+`test-run` tool's inventory logic.
 
 A request waiting on the user's review decision has the following detail:
 

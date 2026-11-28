@@ -3222,13 +3222,6 @@ def run_main():
                 check_session(None if actor == "user" else actor)
             ACTOR = actor or bound_here()
             run(a)
-        if a.cmd == "done" and (REC.parent / "test-runs").is_dir():
-            # The done event is committed. Inventory without holding the records lock.
-            try:
-                tool = sibling("test-run")
-                tool["report_done_cleanup"](a.as_)
-            except OSError as e:
-                print(f"done was recorded; cleanup inventory unavailable: {e}", file=sys.stderr)
     else:
         clear_record_caches()
         check_format()

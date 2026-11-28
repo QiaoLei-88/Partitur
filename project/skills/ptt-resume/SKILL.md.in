@@ -30,6 +30,8 @@ writes; other work needs AtE (rules file).
 4. Read what NAME starts from (`/ptt-take`, step 4) and its status record
    (`status.md`, or `<records>/handoff/integrator.md`), then report where it
    stands and the next step.
+   From "Started outside the tools", report each unstruck entry and what it
+   identifies. If an older status record lacks the section, say so.
    Then go on read-only as after a take
    (`/ptt-take`, step 4); with work in progress, a task holder's plan covers
    what remains, from `status.md`.

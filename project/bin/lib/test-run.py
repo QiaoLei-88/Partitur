@@ -843,21 +843,6 @@ def cleanup_by_holder(ptt=None):
     return counts
 
 
-def report_done_cleanup(owner):
-    """Print this holder's open heads and reviewable commands after done."""
-    commands = {group: [] for group in (DECLARED, INFERRED, WHOLE)}
-    for run in owned_inventory(owner):
-        if run.state == "open":
-            print(f"{run.path.name}: kept (head open: {run.head})")
-        if run.targets:
-            print(f"{run.path.name}: {run.goes}")
-            for target in run.targets:
-                commands[target.group].append((removal(target.path), target.size))
-    if any(commands.values()):
-        print_commands(commands)
-        print("Report these candidates to the user and ask before removing them.")
-
-
 def main():
     ap = argparse.ArgumentParser(prog="test-run", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)

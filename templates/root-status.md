@@ -27,3 +27,7 @@ each with where it is}}.
 ## Next
 
 {{STEPS, in order, as the outgoing session would take them}}
+
+## Started outside the tools
+
+- (none)

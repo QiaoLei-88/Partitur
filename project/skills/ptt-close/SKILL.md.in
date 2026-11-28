@@ -14,7 +14,12 @@ acts with `--as user`.
 ## Close (`N`)
 
 1. Check the done report and `status.md` (`<records>/bin/ptt show <N>`)
-   against each acceptance criterion and the records they cite; report.
+   against each acceptance criterion and the records they cite. In `status.md`
+   check both cleanup outcomes: run records and scratchpad, and what the
+   holder started outside the tools. Check each retained item has a reason,
+   including the user's choice for each outside item that remains. An empty inventory
+   needs an explicit outcome. If either outcome is missing or unsettled,
+   recommend reopening in step 2 and name the gap. Report the findings.
 2. All met: `<records>/bin/ptt close <N> --as <name>` (moves it to
    `tasks/done/`, where it stays as history, as cancelled tasks do in
    `cancelled/`; a `design` task closes only when all its subtasks are

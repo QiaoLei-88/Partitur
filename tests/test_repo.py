@@ -139,6 +139,39 @@ class Repo(unittest.TestCase):
         self.assertIn("Then go on read-only as after a take", resume)
         self.assertIn("what remains, from `status.md`", resume)
 
+    def test_holder_tracks_resources_across_sessions(self):
+        section = "Started outside the tools"
+        for name in ("root-status.md", "integrator.md"):
+            self.assertIn("## " + section, (ROOT / "templates" / name).read_text())
+        skills = ROOT / "project" / "skills"
+        for name, phrases in (
+                ("ptt-take", ("Add the section on first use", "command, PID",
+                              "purpose, and run id", "Strike the line")),
+                ("ptt-resume", ("report each unstruck entry", "lacks the section")),
+                ("ptt-handover", ("missing or stale entry as unfinished work",
+                                  "Leave running items in place"))):
+            text = " ".join((skills / name / "SKILL.md.in").read_text().split())
+            for phrase in (section, *phrases):
+                self.assertIn(phrase, text, name)
+
+    def test_cleanup_outcomes_precede_done_and_leave(self):
+        def skill(name):
+            path = ROOT / "project" / "skills" / name / "SKILL.md.in"
+            return " ".join(path.read_text().split())
+
+        done = skill("ptt-done")
+        steps = ("test-run gc --as <name>", 'Read "Started outside the tools"',
+                 "Show both inventories", "only the user's approved actions",
+                 "Write both outcomes", "ptt record -m", "ptt done <N>")
+        positions = [done.index(step) for step in steps]
+        self.assertEqual(positions, sorted(positions))
+        leave = skill("ptt-leave")
+        self.assertLess(leave.index("`/ptt-done` step 2"), leave.index("Write both outcomes"))
+        self.assertLess(leave.index("Write both outcomes"), leave.index("ptt leave <name>"))
+        close = skill("ptt-close")
+        self.assertLess(close.index("If either outcome is missing or unsettled, recommend reopening"),
+                        close.index("ptt close <N>"))
+
     def test_rename_leads_the_closing_actions_until_the_name_matches(self):
         expected = " ".join("""
             After a take or resume, while the session does not carry its recorded name,
