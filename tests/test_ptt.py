@@ -1211,7 +1211,12 @@ else:
         self.ptt("free", n, "--as", d, "--reason", "x", "--force")
         self.ptt("cancel", n, "--as", d, "--reason", "x")
         again = self.task("same", d)
+        self.assertNotEqual(n, again)
         self.assertEqual(self.ptt("take", "same").stdout.strip(), f"track-{again}")
+        self.ptt("free", again, "--as", d, "--reason", "gone", "--force")
+        self.ptt("cancel", again, "--as", d, "--reason", "superseded")
+        self.assertIn("several tasks are named same", self.refused("show", "same"))
+        self.assertIn("charter.md", self.ptt("show", n).stdout)
 
     def test_record_keeps_other_staged_changes(self):
         (self.rec / "a.txt").write_text("a\n")

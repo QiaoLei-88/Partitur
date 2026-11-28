@@ -314,7 +314,7 @@ class Heads:
             self.notes.append("no ptt beside this tool: tasks not consulted")
             return
         try:
-            for i in self.ptt["infos"]():
+            for i in self.ptt["infos"](include_archived=True):
                 self.tasks.append(dict(id=self.ptt["tid"](i["number"]), slug=i["slug"],
                                        state=i["state"], directory=i["dir"]))
         except (Exception, SystemExit) as e:

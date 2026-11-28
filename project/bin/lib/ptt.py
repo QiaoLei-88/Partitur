@@ -685,6 +685,13 @@ def record(message, add=(), remove=(), created=(), undo=None, prepare=None, acti
         write_holder_or_task_marker("ptt-inbox-base", inbox_for, full)
     changes = git("diff-tree", "--root", "--no-commit-id", "--name-status", "-r", "-M",
                   commit).stdout.splitlines()
+    for change in changes:
+        status, *paths = change.split("\t")
+        parts = Path(paths[-1]).parts
+        if (status != "D" and len(parts) == 4 and parts[0] == "tasks"
+                and parts[1] in ("done", "cancelled") and parts[3] == "charter.md"
+                and TASK_DIR.fullmatch(parts[2])):
+            index_archived_task(REC.joinpath(*parts[:3]))
     index_recorded_sessions(changes)
     cleanup_receipts(changes)
     if activity:
@@ -901,8 +908,7 @@ def add_event(d, kind, fields, body, message, also=(), *, activity=True):
         task = task_info(d)
         if kind in ("release", "leave") or (task["state"] == "blocked" and "depends" in fields):
             depends = parse_ids(fields["depends"]) if "depends" in fields else task["depends"]
-            closed = {i["number"] for i in infos() if i["state"] == "closed"}
-            if closed.issuperset(depends):
+            if all(dependency_closed(dep) for dep in depends):
                 fields = dict(fields, ready_since=True)
     new_dir = [] if d.exists() else [d]
     d.mkdir(parents=True, exist_ok=True)
@@ -949,15 +955,54 @@ def key(number):
 
 
 @record_cache
-def all_tasks():
+def all_tasks(places=PLACES):
     found = []
-    for place in PLACES:
+    for place in places:
         base = TASKS / place
         for d in base.iterdir() if base.is_dir() else []:
             m = TASK_DIR.match(d.name)
             if m and d.is_dir():
                 found.append((place, m.group(1), d))
     return sorted(found, key=lambda t: key(t[1]))
+
+
+def index_archived_task(directory):
+    number = TASK_DIR.fullmatch(directory.name)[1]
+    write_holder_or_task_marker("ptt-archived-tasks", number, directory.name)
+    parent, _, leaf = number.rpartition(".")
+    last = archive_number_file(parent)
+    if int(leaf) > int(last.read_text() if last.is_file() else 0):
+        write_holder_or_task_marker("ptt-archived-last", parent or ROOT, int(leaf))
+    slug = directory.name.split("-", 1)[1]
+    names = git_dir() / "ptt-archived-slugs" / slug
+    names.mkdir(parents=True, exist_ok=True)
+    write_status_marker(names / number, directory.name + "\n")
+
+
+def archive_number_file(parent):
+    return git_dir() / "ptt-archived-last" / (parent or ROOT)
+
+
+@record_cache
+def archived_task(number):
+    if not re.fullmatch(r"\d+(?:\.\d+)*", number):
+        return None
+    try:
+        dirname = (git_dir() / "ptt-archived-tasks" / number).read_text().strip()
+    except FileNotFoundError:
+        return None
+    match = TASK_DIR.fullmatch(dirname)
+    if match and match[1] == number:
+        for place in ("done", "cancelled"):
+            directory = TASKS / place / dirname
+            if directory.is_dir():
+                return place, number, directory
+    return None
+
+
+def dependency_closed(number):
+    archived = archived_task(number)
+    return archived is not None and archived[0] == "done"
 
 
 def normalize(number):
@@ -968,17 +1013,27 @@ def normalize(number):
 def find_task(ref):
     """A task by ID (T0007.2, 0007.2, 7.2), full name (T0007.2-slug), or slug;
     `designer` names the root design task T0000."""
-    tasks = all_tasks()
+    tasks = all_tasks(("open",))
     if ref == "designer":
         ref = ROOT
     m = re.fullmatch(r"[Tt]?(\d+(?:\.\d+)*)(?:-([a-z0-9-]+))?", ref)
     if m:
         number, slug = normalize(m.group(1)), m.group(2)
         hits = [t for t in tasks if t[1] == number]
+        if not hits:
+            archived = archived_task(number)
+            hits = [archived] if archived else []
         if hits and slug and hits[0][2].name != f"T{number}-{slug}":
             die(f"task {tid(number)} is {hits[0][2].name}, not {ref}")
     else:
         hits = [t for t in tasks if t[2].name.split("-", 1)[1] == ref]
+        if not hits:
+            # An explicit archived slug can name more than one finished task.
+            if re.fullmatch(r"[a-z][a-z0-9-]*", ref):
+                names = git_dir() / "ptt-archived-slugs" / ref
+                if names.is_dir():
+                    hits = sorted(filter(None, (archived_task(p.name) for p in names.iterdir())),
+                                  key=lambda t: key(t[1]))
         if len(hits) > 1:
             unfinished = [t for t in hits if t[0] == "open"]
             if len(unfinished) == 1:
@@ -1065,16 +1120,19 @@ def raw_info(task):
 
 
 @record_cache
-def infos():
-    """All tasks; a ready task whose dependencies are not all closed is blocked."""
-    tasks = all_tasks()
-    with ThreadPoolExecutor(max_workers=8) as readers:
-        out = list(readers.map(raw_info, tasks))
-    states = {i["number"]: i["state"] for i in out}
+def infos(include_archived=False):
+    """Task status with outstanding dependencies resolved against the archive."""
+    tasks = all_tasks(PLACES if include_archived else ("open",))
+    if len(tasks) < 8:
+        out = [raw_info(task) for task in tasks]
+    else:
+        with ThreadPoolExecutor(max_workers=8) as readers:
+            out = list(readers.map(raw_info, tasks))
     for i in out:
-        if i["state"] == "ready" and i["number"] != ROOT and any(states.get(dep) != "closed" for dep in i["depends"]):
-            i["state"] = "blocked"
-            i["blocked_by"] = [dep for dep in i["depends"] if states.get(dep) != "closed"]
+        if i["state"] == "ready" and i["number"] != ROOT:
+            blocked = [dep for dep in i["depends"] if not dependency_closed(dep)]
+            if blocked:
+                i.update(state="blocked", blocked_by=blocked)
     return out
 
 
@@ -1086,7 +1144,8 @@ def task_info(d):
 
 
 def get(ref):
-    return task_info(find_task(ref)[2])
+    task = find_task(ref)
+    return task_info(task[2]) if task[0] == "open" else raw_info(task)
 
 
 def check_depends(number, refs):
@@ -1103,6 +1162,8 @@ def check_depends(number, refs):
         need(n != number, f"task {tid(number)} cannot depend on itself")
         need(not number.startswith(n + "."), f"task {tid(number)} cannot depend on {tid(n)}, which contains it")
         need(not n.startswith(number + "."), f"task {tid(number)} cannot depend on its own subtask {tid(n)}")
+        if n not in tasks:
+            tasks[n] = get(n)
         need(tasks[n]["state"] != "cancelled", f"dependency {tid(n)} is cancelled")
     graph = {k: list(v["depends"]) for k, v in tasks.items()}
     graph[number] = deps
@@ -2039,11 +2100,14 @@ def cmd_mktask(a):
     need(a.slug not in ("designer", "integrator") and not re.match(r"t\d", a.slug),
          "slug: `designer`, `integrator`, and t<digit>... are reserved for roles and task IDs")
     need(a.kind in KINDS, f"kind must be one of {', '.join(KINDS)}")
-    need(not [t for t in all_tasks() if t[0] == "open" and t[2].name.split("-", 1)[1] == a.slug],
+    open_tasks = all_tasks(("open",))
+    need(not [t for t in open_tasks if t[2].name.split("-", 1)[1] == a.slug],
          f"an unfinished task is already named {a.slug}")
-    siblings = [n for _, n, _ in all_tasks()
+    siblings = [n for _, n, _ in open_tasks
                 if n.startswith(prefix) and "." not in n[len(prefix):] and n != ROOT]
-    last = max((int(n[len(prefix):]) for n in siblings), default=0)
+    archived = archive_number_file(prefix.rstrip("."))
+    last = max([int(archived.read_text()) if archived.is_file() else 0,
+                *(int(n[len(prefix):]) for n in siblings)])
     number = f"{prefix}{last + 1}" if prefix else f"{last + 1:04d}"
     depends = check_depends(number, [x.strip() for x in (a.depends or "").split(",") if x.strip()])
     d = TASKS / "open" / f"{tid(number)}-{a.slug}"
@@ -2469,7 +2533,7 @@ def check_record_paths(paths):
             stamped[REC / path] = stamped_request_message(REC / path)
     for directory, changes in requests.items():
         check_review_messages(directory, changes)
-    places = {t[1]: t[0] for t in all_tasks()}
+    places = {t[1]: t[0] for t in all_tasks(("open",))}
     known = {n for n, place in places.items() if place == "open"} | {"integrator"}
     for f in sorted(set(files)):
         parts = Path(f).parts
@@ -2481,6 +2545,9 @@ def check_record_paths(paths):
         if to in known:
             stamped[REC / f] = stamped_note(REC / f, sources.get(f, f))
             continue
+        archived = archived_task(to) if to else None
+        if archived:
+            places[to] = archived[0]
         lines = (REC / f).read_text().splitlines()
         why = (f"`to: {front_matter(REC / f)[0]['to']}` names a task that is "
                f"{places[to]}, with no holder" if to in places else
@@ -2549,10 +2616,12 @@ def cmd_tasks(a):
         return "leave asked" if i["leave_request"] else "done reported" if i["done"] else ""
     rows = [(tid(i["number"]), i["kind"], i["state"],
              i["holder"] or (f"({i['last_holder']})" if i["last_holder"] else "-"),
-             waiting(i), i["slug"]) for i in infos()
+             waiting(i), i["slug"]) for i in infos(include_archived=a.all)
             if a.all or i["state"] not in ("closed", "cancelled")]
     loose = []
-    for line in git("status", "--porcelain", "--untracked-files=all", "--", "tasks", "roles",
+    roots = ("tasks", "roles") if a.all else ("tasks/open", "roles")
+    for line in git("--no-optional-locks", "-c", "core.preloadIndex=false", "-c", "index.threads=1",
+                    "status", "--porcelain", "--untracked-files=all", "--", *roots,
                     check=False).stdout.splitlines():
         loose += line[3:].split(" -> ")
     if loose:
@@ -2626,7 +2695,7 @@ def cmd_whoami(a):
         return
     # Ended tasks have no current binding. Avoid loading their histories for
     # a single identity lookup; the all-holders report also needs their news.
-    tasks = [raw_info(task) for task in all_tasks() if task[0] == "open"]
+    tasks = [raw_info(task) for task in all_tasks(("open",))]
     sid = session_id()
     for identity, held, _ in live_holders(tasks):
         if identity["name"] == a.name or (not a.name and sid and identity["session_id"] == sid):
@@ -3198,7 +3267,7 @@ def seed_ready_waits():
     marker = git_dir() / "ptt-seeded-ready-waits"
     if marker.exists():
         return
-    tasks = infos()
+    tasks = infos(include_archived=True)
     closes = {i["number"]: i["close_event"] for i in tasks if i["close_event"]}
     for task in tasks:
         if task["state"] != "ready" or any("ready_since" in e for e in events(task["dir"])):
@@ -3213,6 +3282,11 @@ def seed_ready_waits():
 
 def cmd_seed_live(a):
     """Backfill live task facts once, under the same records lock as writers."""
+    archive = git_dir() / "ptt-seeded-archived-tasks"
+    if not archive.exists():
+        for _, _, directory in all_tasks(("done", "cancelled")):
+            index_archived_task(directory)
+        write_status_marker(archive, "1\n")
     migrated = git_dir() / "ptt-seeded-handovers"
     if not migrated.exists():
         handovers({name: sessions[-1] for name, _, sessions in holdings()}, clean=True, legacy=True)
@@ -3640,9 +3714,10 @@ MUTATING = {"take", "resume", "leave", "approve-leave", "free", "mktask", "ready
             "done", "close", "reopen", "cancel", "record", "pr-move", "seed-live"}
 
 
-def check_format():
+def check_format(include_archived=False):
     """Refuse records this ptt would misread rather than silently ignore them."""
-    old = [d for place in PLACES for d in sorted((TASKS / place).glob("[0-9]*-*"))
+    places = PLACES if include_archived else ("open",)
+    old = [d for place in places for d in sorted((TASKS / place).glob("[0-9]*-*"))
            if d.is_dir()]
     need(not old, f"{old[0].relative_to(REC) if old else ''}: a task directory in an earlier "
          "Partitur format (no T prefix); rename each to T<number>-<slug> and write its "
@@ -3652,7 +3727,7 @@ def check_format():
          "format; the designer is now the holder of task T0000. Move them out of the "
          "records' tasks and roles (for example to an archive directory), then record the "
          "change")
-    need(any(n == ROOT for _, n, _ in all_tasks()),
+    need(any(n == ROOT for _, n, _ in all_tasks(("open",))),
          f"the root design task T{ROOT} (tasks/open/T{ROOT}-design/) is missing; "
          "run Partitur's install for this project")
 
@@ -3744,7 +3819,7 @@ def run_main():
     writing = a.cmd in MUTATING or (a.cmd == "handover" and not a.check)
     with lock() if writing else nullcontext():
         clear_record_caches()
-        check_format()
+        check_format(include_archived=a.cmd == "seed-live" or (a.cmd == "tasks" and a.all))
         if a.cmd in MUTATING:
             actor = a.name if a.cmd in ("leave", "resume") else getattr(a, "as_", None)
             if a.cmd not in ("take", "resume"):

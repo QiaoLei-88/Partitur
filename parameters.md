@@ -63,6 +63,7 @@ Changing one of these means changing the tools or skills that use it.
 | Recovery tags | `recovery/<reason>/<branch, / as ->`, then `-2`, `-3` | C8 |
 | Archive tags | `archive/pr-NNNNNN` | C11 |
 | Merge message | `Merge <branch> (pr NNNNNN)` | C18 |
+| Archived task names | `<records>/.git/ptt-archived-tasks/<number>` gives the directory name for a direct check under `tasks/done` or `tasks/cancelled`. With no entry, closure is unknown and dependents remain blocked. Updating seeds existing archives. Archived slug lookups use `ptt-archived-slugs/<slug>/`. The largest archived child number under each parent is retained in `ptt-archived-last/<parent>`, so creating a task accounts for finished siblings. Updating reconstructs both from existing task directories. `tasks --all`, `test-run gc` and the update inspect archived tasks. |
 | Pending request cleanup | `<records>/.git/ptt-pending-cleanup/<request number>` holds the decided request path until a recorded cleanup has `complete: yes`, including a cleanup with no commands to run. The `pr list` hint counts these requests. A missing set means pending cleanup is unknown and the hint is omitted. Explicit `pr gc` inspects archived requests, cooldowns, and checkout state to plan safe removals. An update checks legacy cleanup messages without an explicit outcome against the cleanup plan once. |
 | Cleanup cooldown | 14 days after the decision (`bin/pr gc --days N` overrides) | C11 |
 | Authorization words | `AtE`, `AtEiYA` | A2, A3 |
