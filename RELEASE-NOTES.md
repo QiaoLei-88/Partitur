@@ -2,6 +2,29 @@
 
 ## Unreleased
 
+- Taking, resuming and ending a hold record its conversation name and
+  tool for direct lookup. Updating a project preserves earlier names.
+
+- Moving a decided request marks its cleanup as pending. The cleanup
+  receipt clears that reminder when the approved work is complete,
+  including when there was nothing left to remove.
+
+- Closing, cancelling or leaving a hold records its end in a seven-day
+  journal. Updates initialize the journal from recent endings.
+
+- A holder’s next records write removes its handover immediately. Updating
+  a project checks existing handovers against their legacy history once.
+
+- Tasks record when they become ready, including when their last dependency
+  closes. Changing an already-satisfied dependency preserves the wait.
+
+- Taking a task or role saves its inbox starting commit. Updates backfill
+  that commit without marking any unread items as seen.
+
+- Records writes keep separate timestamps for changes in open tasks and
+  for the holders who made them. An update preserves old inactivity
+  dates when it initializes these timestamps.
+
 - Each project's designer should state in its rules what verification
   runs at a new request's head. The submit skill uses that rule and cites
   the run.

@@ -328,6 +328,27 @@ else:
         self.assertIn("pr 000001: submit (by track-T0001)", log)
         self.assertIn("pr 000001: merged (by integrator-1)", log)
 
+    def test_pending_cleanup_tracks_move_partial_completion_and_upgrade(self):
+        pins = self.request_pins()
+        directory = self.rec / "pr/open/000001-probe"
+        directory.mkdir(parents=True)
+        (directory / "0001-request.md").write_text(f"---\n{pins}\n---\n")
+        self.ptt("record", "-m", "submit", str(directory))
+        self.ptt("pr-move", "1", "closed", "-m", "withdrawn")
+        pending = self.rec / ".git/ptt-pending-cleanup/000001"
+        self.assertEqual(pending.read_text(), "closed/000001-probe\n")
+        pending.unlink()
+        self.ptt("seed-live")
+        self.assertEqual(pending.read_text(), "closed/000001-probe\n")
+        directory = self.rec / "pr/closed/000001-probe"
+        for name, complete in (("0002-cleanup.md", "no"), ("0003-cleanup.md", "yes")):
+            path = directory / name
+            path.write_text(f"---\nkind: cleanup\ncomplete: {complete}\n---\n")
+            self.ptt("record", "-m", "cleanup", str(path))
+            self.assertEqual(pending.exists(), complete == "no")
+        self.ptt("seed-live")
+        self.assertFalse(pending.exists())
+
     def test_task_merge_event_and_legacy_backfill(self):
         designer = self.designer()
         number = self.task("probe", designer)
@@ -378,6 +399,48 @@ else:
         self.assertIn(str(newest.relative_to(self.rec)), changed)
         self.assertIn("pr/merged/000002-probe/0001-request.md", changed)
         self.assertEqual(event.read_bytes(), baseline)
+
+    def test_seed_preserves_take_base_and_unread_amendment(self):
+        designer = self.designer()
+        task = self.task("backfill", designer)
+        holder = self.ptt("take", task, session="W").stdout.strip()
+        base = self.rec / ".git/ptt-inbox-base" / holder
+        receipt = self.rec / ".git/ptt-inbox" / holder
+        taken = run("git", "-C", self.rec, "rev-parse", "HEAD").stdout
+        self.assertEqual(base.read_text(), taken)
+        base.unlink()
+        self.ptt("amend", task, "--as", designer, "--text", "unread")
+        self.ptt("seed-live")
+        self.assertFalse(receipt.exists())
+        self.assertEqual(base.read_text(), taken)
+        self.assertIn("amended since your take", self.ptt("inbox", session="W").stdout)
+        accepted = receipt.read_bytes()
+        self.ptt("seed-live")
+        self.assertEqual(base.read_text(), taken)
+        self.assertEqual(receipt.read_bytes(), accepted)
+
+    def test_upgrade_preserves_taken_and_ended_session_names(self):
+        import hashlib
+        cli = (sys.executable, str(self.rec / "bin/ptt"))
+        env = self.env()
+        env["CODEX_THREAD_ID"] = "legacy-session"
+        run(*cli, "take", "integrator", env=env)
+        run(*cli, "leave", "integrator-1", env=env)
+        marks = self.rec / ".git"
+        directory = marks / "ptt-session-names"
+        take, = (self.rec / "roles/integrator").glob("*-take.md")
+        leave, = take.parent.glob("*-leave.md")
+        live_name = re.search(r"(?m)^session_name: (.+)$", take.read_text())[1]
+        old_name = re.search(r"(?m)^ended_session_name: (.+)$", leave.read_text())[1]
+        paths = [directory / hashlib.sha256(name.encode()).hexdigest() for name in (live_name, old_name)]
+        for path in paths:
+            self.assertEqual(json.loads(path.read_text()), ["legacy-session"])
+            path.unlink()
+        self.ptt("seed-live")
+        for path in paths:
+            self.assertEqual(json.loads(path.read_text()), ["legacy-session"])
+        tool = marks / "ptt-session-tools" / hashlib.sha256(b"legacy-session").hexdigest()
+        self.assertEqual(tool.read_text(), "codex\n")
 
     def test_holder_sees_amendments_since_its_take(self):
         d = self.designer()
@@ -931,6 +994,29 @@ else:
         self.assertIn("vacant", self.ptt("whoami", midh).stdout)
         self.assertIn("is held", self.refused("cancel", n, "--as", d, "--reason", "x")
                       .replace("not finished", "is held"))
+
+    def test_upgrade_preserves_task_and_holder_activity(self):
+        designer = self.designer()
+        number = self.task("slow", designer, kind="worker")
+        old = dict(os.environ, GIT_COMMITTER_DATE="2020-01-01T00:00:00Z")
+        holder = self.ptt("take", number, env=old).stdout.strip()
+        marks = self.rec / ".git"
+        task_time = marks / "ptt-task-write/T0001-slow"
+        holder_time = marks / "ptt-holder-write" / holder
+        self.assertEqual(task_time.read_text(), "1577836800\n")
+        self.assertEqual(holder_time.read_text(), task_time.read_text())
+        task_time.unlink()
+        holder_time.unlink()
+        self.ptt("seed-live")
+        self.assertEqual(task_time.read_text(), "1577836800\n")
+        self.assertEqual(holder_time.read_text(), task_time.read_text())
+        self.assertIn(f"no record from {holder}", self.ptt("inbox", designer).stdout)
+        self.ptt("amend", number, "--as", designer, "--text", "new scope")
+        self.assertGreater(int(task_time.read_text()), 1577836800)
+        self.assertEqual(holder_time.read_text(), "1577836800\n")
+        self.assertIn("last 7 days", self.refused("free", number, "--as", designer, "--reason", "stale"))
+        self.ptt("seed-live")
+        self.assertEqual(holder_time.read_text(), "1577836800\n")
 
     def test_stale_holder_is_listed_and_blocks(self):
         d = self.designer()
@@ -1937,6 +2023,23 @@ else:
         self.assertIsNone(since("PR 1"))
         self.assertIsNone(json.loads(status(True))["requests"][0]["since"])
 
+    def test_upgrade_backfills_legacy_ready_wait_without_editing_release(self):
+        designer = self.designer()
+        task = self.task("ready", designer)
+        directory = self.rec / f"tasks/open/{task}-ready"
+        release, = directory.glob("*-release.md")
+        legacy = "\n".join(line for line in release.read_text().split("\n")
+                           if not line.startswith("ready_since:"))
+        release.write_text(legacy)
+        run("git", "-C", self.rec, "commit", "-qam", "legacy fixture")
+        self.ptt("seed-live")
+        seeded, = directory.glob("*-ready-wait.md")
+        date = re.search(r"(?m)^date: (.+)$", legacy)[1]
+        self.assertIn(f"ready_since: {date}\n", seeded.read_text())
+        self.assertEqual(release.read_text(), legacy)
+        self.ptt("seed-live")
+        self.assertEqual(list(directory.glob("*-ready-wait.md")), [seeded])
+
     def test_ready_since_follows_actual_dependency_transitions(self):
         designer = self.designer()
         first = self.task("first", designer)
@@ -1947,6 +2050,11 @@ else:
         def ready_rows():
             state = json.loads(self.ptt("status", "--json").stdout)
             return {r["item"]: r["since"] for r in state["rows"] if r["step"].startswith("ready to take")}
+
+        def recorded_starts():
+            directory = self.rec / "tasks/open/T0004-waiting"
+            return [line.removeprefix("ready_since: ") for p in sorted(directory.glob("*.md"))
+                    for line in p.read_text().splitlines() if line.startswith("ready_since: ")]
 
         def amend(deps, stamp):
             self.ptt("amend", task, "--as", designer, "--text", "dependencies", "--depends", deps,
@@ -1964,6 +2072,8 @@ else:
         self.assertNotIn("T4", ready_rows())
         amend("", "2020-02-11T12:00:00Z")
         self.assertEqual(ready_rows()["T4"], "2020-02-11T12:00:00Z")
+
+        self.assertEqual(recorded_starts(), ["2020-02-07T12:00:00Z", "2020-02-11T12:00:00Z"])
 
     def test_status_launch_arguments_work_with_a_configured_executable(self):
         (self.rec / "project-code").write_text("prtr\n")
@@ -2093,6 +2203,35 @@ else:
         self.ptt("reopen", child, "--as", sub, "--reason", "missing criterion", session="S")
         self.ptt("leave", worker, session="W")
         check_inboxes(f"waits on you: T1.1 leave request: {worker} asks to leave")
+
+    def test_ending_journal_survives_moves_and_backfills_only_recent_ends(self):
+        designer = self.designer()
+        task = self.task("ended", designer)
+        holder = self.ptt("take", task, session="W").stdout.strip()
+        self.ptt("free", task, "--as", designer, "--reason", "gone", "--force")
+        journal = self.rec / ".git/ptt-ended.json"
+        first, = json.loads(journal.read_text())
+        self.assertEqual(first["name"], holder)
+        self.assertEqual(first["commit"], run("git", "-C", self.rec, "rev-parse", "HEAD").stdout.strip())
+        self.ptt("cancel", task, "--as", designer, "--reason", "withdrawn")
+        rows = json.loads(journal.read_text())
+        self.assertEqual([e["end"] for e in rows], ["freed", "cancelled"])
+        self.assertTrue(all((self.rec / e["path"]).is_file() for e in rows))
+
+        old_task = self.task("old", designer)
+        self.ptt("take", old_task)
+        self.ptt("free", old_task, "--as", designer, "--force", "--reason", "old",
+                 env=dict(os.environ, GIT_COMMITTER_DATE="2010-01-01T00:00:00Z"))
+        self.assertEqual(json.loads(journal.read_text()), rows)
+        journal.unlink()
+        self.ptt("seed-live")
+        recovered = json.loads(journal.read_text())
+        self.assertEqual([(e["name"], e["end"], e["path"]) for e in recovered],
+                         [(e["name"], e["end"], e["path"]) for e in rows])
+        self.assertEqual(json.loads(self.ptt("status", "--json").stdout)["ended"][0]["holder"], holder)
+        before = journal.read_bytes()
+        self.ptt("seed-live")
+        self.assertEqual(journal.read_bytes(), before)
 
     def test_status_user_supervision_and_recent_ends(self):
         from datetime import date, timedelta
@@ -2484,7 +2623,7 @@ else:
         request.parent.mkdir(parents=True)
         request.write_text(f"---\n{pins}\n---\n")
         observe("record", "-m", "submit", str(request), "--as", d)
-        observe("resume")  # removes the handover made stale by the record
+        observe("resume", changes_token=False)  # the preceding write already removed the handover
         observe("pr-move", "1", "closed", "-m", "withdraw")
         observe("nudges", "off")
         (self.rec / ".git/ptt.lock.d").mkdir()
@@ -2562,7 +2701,21 @@ else:
         self.ptt("leave", designer, session="D")
         successor = self.ptt("take", "designer", session="E").stdout.strip()
         self.assertEqual(status(), {successor: None, integrator: None})
-        self.assertTrue(marker.exists())
+        self.assertFalse(marker.exists())
+
+    def test_update_removes_only_stale_legacy_handovers(self):
+        designer = self.ptt("take", "designer", session="D").stdout.strip()
+        integrator = self.ptt("take", "integrator", session="I").stdout.strip()
+        self.ptt("handover", designer, session="D")
+        self.ptt("handover", integrator, session="I")
+        markers = self.rec / ".git/ptt-handover"
+        before = (markers / integrator).read_bytes()
+        run("git", "-C", self.rec, "commit", "--allow-empty", "-qm", f"legacy write by {designer}")
+        self.ptt("seed-live")
+        self.assertFalse((markers / designer).exists())
+        self.assertEqual((markers / integrator).read_bytes(), before)
+        self.ptt("seed-live")
+        self.assertEqual((markers / integrator).read_bytes(), before)
 
     def test_handover_ranges_match_git_with_multiple_bases_and_a_merge(self):
         # A side branch can be the marker's base even after records history moves.
@@ -2624,6 +2777,7 @@ else:
         status.parent.mkdir(exist_ok=True)
         status.write_text("still here\n")
         self.ptt("record", "-m", "integrator: status", str(status), session="A")
+        self.assertFalse((self.rec / ".git" / "ptt-handover" / i).exists())
         self.assertIn(f"(by {i})", run("git", "-C", str(self.rec), "log", "-1",
                                        "--format=%s").stdout)
         menu = self.ptt("resume", session="B").stdout

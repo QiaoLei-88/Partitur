@@ -44,9 +44,15 @@ Changing one of these means changing the tools or skills that use it.
 | Installed manifest | `<records>/.partitur-manifest.json`, format 1: delivered entry kinds, SHA-256 hashes, link targets, tool ownership, version label, and release-notes baseline; update and uninstall use it without old Git history. Skipped local changes retain their previous baseline; project-owned seeded files stay. Legacy installs recover a baseline once from the installing commit in the current or recorded source clone. | F10, F12 |
 | Prompt hooks | `.claude/settings.json` (Claude Code), `.codex/hooks.json` (Codex, trusted in Codex first), and the named hook `partitur-inbox` in `.agents/hooks.json` (Antigravity, `PreInvocation`, run from `.agents/`) in the workspace root, each running `ptt inbox --quiet`; other settings and named hooks there are kept | G17 |
 | Session IDs | `PTT_SESSION_ID`, else `CLAUDE_CODE_SESSION_ID`, `CODEX_THREAD_ID`, `CODEX_SESSION_ID`, `ANTIGRAVITY_CONVERSATION_ID`; Codex's hook reads the event's `session_id`; take and resume record the calling tool as `session_tool` | G16 |
-| Handover markers | `<records>/.git/ptt-handover/<holder name>`: left at a quiet point (`ptt handover`), orders the list of `ptt resume` without a name; lapse by events; not committed | G19 |
+| Handover markers | `<records>/.git/ptt-handover/<holder name>`: left at a quiet point (`ptt handover`), orders the list of `ptt resume` without a name; removed on the holder’s next records write; missing means no known handover; not committed | G19 |
 | Handed-over conversation titles | In the bound session, `ptt handover NAME` prints `/rename` with the recorded session name's hash replaced by `handed`. The user sets the title before opening a fresh session. Titles may repeat. Only the displayed title changes; the binding and marker keep their usual lifetime. In Antigravity the title is internal to the conversation. | G19 |
 | Records lock | `<records>/.git/ptt.lock.d/`: names its owner (machine, process, start); removed only when the owner is known gone (`ptt unlock`) | F11 |
+| Task activity | `<records>/.git/ptt-task-write/<task directory name>` holds the Unix commit time of the last write in that open directory, including a designer's amendment. Missing means the last task write is unknown. |
+| End journal | `<records>/.git/ptt-ended.json`: the ending commands record recent hold ends, including a later cancellation. A missing journal means recent ends are unknown. An update seeds the last seven local calendar dates from existing records. | G17 |
+| Holder activity | `<records>/.git/ptt-holder-write/<holder name>` holds the Unix commit time of the last records write attributed to that holder. Missing means the holder's last write is unknown. |
+| Session name reservations | `<records>/.git/ptt-session-names/<SHA-256 of name>`: IDs that recorded that live or ended name. Missing means no known reservation for the name. |
+| Session tools | `<records>/.git/ptt-session-tools/<SHA-256 of session ID>`: recorded tool. Without the marker, a legacy UUID can identify its tool; otherwise the tool is unknown. |
+| Inbox take base | `<records>/.git/ptt-inbox-base/<holder name>`: commit of that holder’s take. An update seeds this separately from the last read receipt. Missing means the take base is unknown. | G17 |
 | Inbox markers | `<records>/.git/ptt-inbox/<holder name>`: the records commit a holder last looked at, moved only by its bound session (or a session without an ID); not committed | G17, G23 |
 | Holder names | `designer-g<N>` (holders of `T0000`), `integrator-<N>`, `<kind>-<task ID>` (`track-T0007.1`), then `-2`, `-3` for later holders | G2 |
 | Stale holder | no record for 7 days, listed for the supervisor | G6 |
@@ -57,6 +63,7 @@ Changing one of these means changing the tools or skills that use it.
 | Recovery tags | `recovery/<reason>/<branch, / as ->`, then `-2`, `-3` | C8 |
 | Archive tags | `archive/pr-NNNNNN` | C11 |
 | Merge message | `Merge <branch> (pr NNNNNN)` | C18 |
+| Pending request cleanup | `<records>/.git/ptt-pending-cleanup/<request number>` holds the decided request path until a recorded cleanup has `complete: yes`, including a cleanup with no commands to run. A missing set means pending cleanup is unknown. An update checks legacy cleanup messages without an explicit outcome against the cleanup plan once. |
 | Cleanup cooldown | 14 days after the decision (`bin/pr gc --days N` overrides) | C11 |
 | Authorization words | `AtE`, `AtEiYA` | A2, A3 |
 | Skills | `ptt-take`, `ptt-resume`, `ptt-leave`, `ptt-whoami`, `ptt-status`, `ptt-inbox`, `ptt-mktask`, `ptt-done`, `ptt-close`; `ptt-pr-submit`, `ptt-pr-draft-reply`, `ptt-pr-reply`, `ptt-pr-review`, `ptt-pr-cleanup`; `ptt-disk` | G1, C1 |
@@ -196,6 +203,12 @@ and resets `updated:` to the recording time. Only the author may edit it.
 A note without `from:` has an unknown author and is shown to its recipient.
 Status reads the stamp from the recorded version of the file. An absent,
 date-only, or invalid stamp gives `null`, as does an unrecorded file.
+When a release, return by a holder or dependency amendment starts a ready
+wait, that event carries `ready_since`. Closing the last open dependency
+adds a `ready-wait` event to the dependent in the same records commit.
+An update seeds the current wait of a ready task from the ordered legacy
+events. Missing or date-only legacy timestamps remain unknown.
+
 A ready task waits from release or return by its holder, or from the closure
 or dependency amendment that made it eligible. Inactivity alone has no
 event. The terminal appends the elapsed time for a known

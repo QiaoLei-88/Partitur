@@ -56,7 +56,7 @@ task; a task is given by its ID, `T0007` (also `0007` or `7`), sub-task
   ptt close TASK --as NAME         supervisor: accept the report; the hold ends
   ptt reopen TASK --as NAME --reason TEXT   supervisor: reject the report
   ptt cancel TASK --as NAME --reason TEXT   supervisor: cancel a task nobody holds
-  ptt seed-live                    install --update runs this to backfill pending task merges
+  ptt seed-live                    install --update backfills live task records and holder markers
   ptt pr-move N merged|closed -m MESSAGE [--as NAME]
                                    integrator: move a decided request, recorded at once
   ptt record -m MESSAGE [--as NAME] PATH...
@@ -500,7 +500,134 @@ def remove_handover(path):
     STATUS_CHANGED = True
 
 
-def record(message, add=(), remove=(), created=(), undo=None, prepare=None):
+def write_holder_or_task_marker(group, name, value):
+    directory = git_dir() / group
+    directory.mkdir(exist_ok=True)
+    write_status_marker(directory / name, str(value) + "\n")
+
+
+def record_activity(message, changes, stamp):
+    # Read attribution the same way as the legacy search, including at take,
+    # where the new holder is named in the subject before it is bound.
+    holder = r"(?:designer-g\d+|integrator-\d+|(?:worker|track|design)-T\d+(?:\.\d+)*(?:-\d+)?)"
+    for name in set(re.findall(r"by (" + holder + r")(?![A-Za-z0-9.-])", message)):
+        remove_handover(handover_dir() / name)
+        write_holder_or_task_marker("ptt-holder-write", name, stamp)
+    directories = set()
+    for change in changes:
+        for path in change.split("\t")[1:]:
+            # Quoted Git paths still begin with the literal ASCII task prefix.
+            parts = path.lstrip('"').split("/", 3)
+            if len(parts) == 4 and parts[:2] == ["tasks", "open"] and TASK_DIR.fullmatch(parts[2]):
+                directories.add(parts[2])
+    for name in directories:
+        if (TASKS / "open" / name).is_dir():
+            write_holder_or_task_marker("ptt-task-write", name, stamp)
+        else:
+            (git_dir() / "ptt-task-write" / name).unlink(missing_ok=True)
+
+
+def lookup_key(value):
+    import hashlib
+    return hashlib.sha256(value.encode()).hexdigest()
+
+
+def save_session_fields(event):
+    import json
+    for field, id_field in (("session_name", "session_id"), ("ended_session_name", "ended_session_id")):
+        if not event.get(field):
+            continue
+        key = lookup_key(event[field])
+        path = git_dir() / "ptt-session-names" / key
+        owners = json.loads(path.read_text()) if path.is_file() else []
+        owner = event.get(id_field)
+        if owner not in owners:
+            owners.append(owner)
+            write_holder_or_task_marker("ptt-session-names", key, json.dumps(owners))
+    if event.get("session_tool") and event.get("session_id"):
+        write_holder_or_task_marker("ptt-session-tools", lookup_key(event["session_id"]), event["session_tool"])
+
+
+def index_recorded_sessions(changes):
+    for line in changes:
+        status, *paths = line.split("\t")
+        if status not in ("A", "M"):
+            continue
+        path = Path(paths[-1])
+        match = EVENT.fullmatch(path.name)
+        parts = path.parts
+        if not match or match[2] not in ("take", "resume", "leave", "close", "cancel"):
+            continue
+        if ((len(parts) == 4 and parts[0] == "tasks" and TASK_DIR.fullmatch(parts[2]))
+                or (len(parts) == 3 and parts[:2] == ("roles", "integrator"))):
+            save_session_fields(front_matter(REC / path)[0])
+
+
+def seed_recorded_sessions():
+    marker = git_dir() / "ptt-seeded-session-names"
+    if marker.exists():
+        return
+    dirs = [ROLES / "integrator", *(d for _, _, d in all_tasks())]
+    for directory in dirs:
+        for event in events(directory):
+            save_session_fields(event)
+    write_status_marker(marker, "1\n")
+
+
+def cleanup_receipts(changes):
+    pending = git_dir() / "ptt-pending-cleanup"
+    for line in changes:
+        status, *paths = line.split("\t")
+        if status == "D":
+            continue
+        parts = paths[-1].split("/")
+        if len(parts) != 4 or parts[0] != "pr" or parts[1] not in ("closed", "merged"):
+            continue
+        _, state, directory, filename = parts
+        if not pr_tool()["REQUEST"].fullmatch(directory):
+            continue
+        receipt = pending / directory[:6]
+        if filename == "0001-request.md" and (status == "A" or status.startswith("R")):
+            pending.mkdir(exist_ok=True)
+            write_status_marker(receipt, state + "/" + directory + "\n")
+        elif re.fullmatch(r"\d{4}-cleanup\.md", filename):
+            if front_matter(REC / paths[-1])[0].get("complete") == "yes":
+                receipt.unlink(missing_ok=True)
+
+
+def seed_pending_cleanup():
+    marker = git_dir() / "ptt-seeded-pending-cleanup"
+    if marker.exists():
+        return
+    pending = git_dir() / "ptt-pending-cleanup"
+    pending.mkdir(exist_ok=True)
+    pr = pr_tool()
+    root = REC / "pr"
+    legacy = []
+    for state, directory in pr["requests"](root, ("merged", "closed")):
+        cleanups = sorted(directory.glob("[0-9][0-9][0-9][0-9]-cleanup.md"))
+        complete = front_matter(cleanups[-1])[0].get("complete") if cleanups else "no"
+        if complete == "yes":
+            continue
+        if complete is None:
+            legacy.append((state, directory))
+        else:
+            write_status_marker(pending / directory.name[:6], f"{state}/{directory.name}\n")
+    if legacy:
+        cleared = set()
+        if (root / "repos").is_file():
+            repo_checkouts()
+            rows, actions = pr["gc_plan"](root, 0)
+            active = {number for number, _ in actions}
+            cleared = {number for number, _, _, _, outcome in rows
+                       if outcome == "nothing left to remove" and number not in active}
+        for state, directory in legacy:
+            if directory.name[:6] not in cleared:
+                write_status_marker(pending / directory.name[:6], f"{state}/{directory.name}\n")
+    write_status_marker(marker, "1\n")
+
+
+def record(message, add=(), remove=(), created=(), undo=None, prepare=None, activity=True, inbox_for=None, ending=None):
     """Commit exactly `add` and `remove` (paths in the working tree, files or
     directories) as one commit, leaving everything else staged alone. The
     caller holds the lock. If staging or committing fails, `undo` runs, or
@@ -546,9 +673,17 @@ def record(message, add=(), remove=(), created=(), undo=None, prepare=None):
         raise
     STATUS_CHANGED = True
     clear_record_caches()
-    commit = git("rev-parse", "--short", "HEAD").stdout.strip()
+    full, commit, stamp = git("show", "-s", "--format=%H %h %ct", "--no-notes", "HEAD").stdout.split()
+    if ending:
+        record_ending(ending, full)
+    if inbox_for:
+        write_holder_or_task_marker("ptt-inbox-base", inbox_for, full)
     changes = git("diff-tree", "--root", "--no-commit-id", "--name-status", "-r", "-M",
                   commit).stdout.splitlines()
+    index_recorded_sessions(changes)
+    cleanup_receipts(changes)
+    if activity:
+        record_activity(message, changes, stamp)
     listed = [line.replace("\t", " ", 1).replace("\t", " -> ") for line in changes[:10]]
     if len(changes) > 10:
         listed.append(f"... ({len(changes)} files total)")
@@ -715,6 +850,8 @@ def write_event(d, kind, fields, body=""):
     n = (evs[-1]["n"] if evs else 0) + 1
     path = d / f"{n:04d}-{kind}.md"
     fields = dict(fields, event=kind, date=record_time())
+    if fields.get("ready_since") is True:
+        fields["ready_since"] = fields["date"]
     text = "---\n" + "".join(f"{k}: {clean(v)}\n" for k, v in fields.items()) + "---\n"
     if body:
         text += "\n" + body.strip() + "\n"
@@ -723,13 +860,22 @@ def write_event(d, kind, fields, body=""):
     return path
 
 
-def add_event(d, kind, fields, body, message, also=()):
+def add_event(d, kind, fields, body, message, also=(), *, activity=True):
     """Write the next event in d and commit it, with the new files in `also`;
     the caller holds the lock."""
+    if d.parent == TASKS / "open" and kind in ("release", "leave", "amend"):
+        task = task_info(d)
+        if kind in ("release", "leave") or (task["state"] == "blocked" and "depends" in fields):
+            depends = parse_ids(fields["depends"]) if "depends" in fields else task["depends"]
+            closed = {i["number"] for i in infos() if i["state"] == "closed"}
+            if closed.issuperset(depends):
+                fields = dict(fields, ready_since=True)
     new_dir = [] if d.exists() else [d]
     d.mkdir(parents=True, exist_ok=True)
     path = write_event(d, kind, fields, body)
-    record(message, add=[path, *also], created=[path, *also, *new_dir])
+    record(message, add=[path, *also], created=[path, *also, *new_dir], activity=activity,
+           inbox_for=fields["by"] if kind == "take" else None,
+           ending=path if kind == "leave" else None)
     return path
 
 
@@ -1964,12 +2110,24 @@ def finish(i, kind, place, fields, body, message):
     target.parent.mkdir(parents=True, exist_ok=True)
     with open(event, "x") as f:
         f.write(text)
-    os.rename(i["dir"], target)
+    waiting = []
+    try:
+        if kind == "close":
+            for other in infos():
+                if other.get("blocked_by") == [i["number"]]:
+                    waiting.append(write_event(other["dir"], "ready-wait",
+                                               dict(dependency=tid(i["number"]), ready_since=fields["date"])))
+        os.rename(i["dir"], target)
+    except BaseException:
+        for path in [event, *waiting]:
+            path.unlink(missing_ok=True)
+        raise
 
     def undo():
         os.rename(target, i["dir"])
         (i["dir"] / event.name).unlink(missing_ok=True)
-    record(message, add=[target], remove=[i["dir"]], undo=undo)
+    record(message, add=[target, *waiting], remove=[i["dir"]], created=waiting, undo=undo,
+           ending=target / event.name)
 
 
 def not_root(i):
@@ -2715,23 +2873,26 @@ def news(name, held, base, commits=None, items=None, diff=None):
     return out
 
 
-def ended_holds(include_own=False):
+def ended_holds(include_own=False, directories=None):
     """Ending events (only those needing a notice by default), including a later cancellation:
     dicts with the holder's name, its sessions and last session name, the
     ending event, and a line saying so. A holder's own leave needs no notice."""
     out = []
-    dirs = [("the integrator role", ROLES / "integrator")]
-    dirs += [(tid(n), d) for _, n, d in all_tasks()]
-    for what, d in dirs:
+    if directories is None:
+        directories = [("the integrator role", ROLES / "integrator")]
+        directories += [(tid(n), d) for _, n, d in all_tasks()]
+    for what, d in directories:
         name, sessions, session_name = None, [], None
         for e in events(d):
             k = e["kind"]
             if k == "take":
                 name, sessions = e["by"], [e.get("session_id")]
                 session_name = e.get("session_name")
+                tool = e.get("session_tool")
             elif k == "resume":
                 sessions.append(e.get("session_id"))
                 session_name = e.get("session_name")
+                tool = e.get("session_tool")
             elif k in ("leave", "close", "cancel") and name:
                 who = lambda f: "the user" if e.get(f) == "user" else e.get(f)
                 if k == "close":
@@ -2747,6 +2908,7 @@ def ended_holds(include_own=False):
                 if line or include_own:
                     ending = {"close": "closed", "cancel": "cancelled", "leave": "left"}[k]
                     out.append(dict(name=name, sessions=sessions, path=e["path"], line=line,
+                                    tool=session_tool(sessions[-1], {sessions[-1]: tool}),
                                     end="freed" if e.get("freed_by") else ending, date=e.get("date"),
                                     session_name=session_name,
                                     ended_session_id=e.get("ended_session_id"),
@@ -2754,6 +2916,62 @@ def ended_holds(include_own=False):
                 if not include_own:  # never nudge an ended name for a later cancellation
                     session_name = None
     return out
+
+
+def end_day(stamp):
+    if stamp and stamp.endswith("Z"):
+        return datetime.fromisoformat(stamp[:-1] + "+00:00").astimezone().date().isoformat()
+    return stamp
+
+
+def recent_end(entry):
+    day = end_day(entry["date"])
+    return day and 0 <= (date.today() - date.fromisoformat(day)).days < 7
+
+
+def stored_end(end, commit):
+    return dict(end, path=str(end["path"].relative_to(REC)), commit=commit)
+
+
+def write_ending_journal(entries):
+    import json
+    rows = [entry for entry in entries if recent_end(entry)]
+    write_status_marker(git_dir() / "ptt-ended.json", json.dumps(rows, sort_keys=True) + "\n")
+
+
+def record_ending(path, commit):
+    import json
+    directory = path.parent
+    what = "the integrator role" if directory.parent == ROLES else directory.name.split("-", 1)[0]
+    events_here = ended_holds(include_own=True, directories=[(what, directory)])
+    current = next((e for e in reversed(events_here) if e["path"] == path), None)
+    if current is None:  # cancellation before the first take
+        return
+    journal = git_dir() / "ptt-ended.json"
+    entries = json.loads(journal.read_text()) if journal.exists() else []
+    # When a task moves, its earlier end records move with it.
+    if directory.parent.name in ("done", "cancelled"):
+        for entry in entries:
+            old = Path(entry["path"])
+            if old.parent.name == directory.name:
+                entry["path"] = str((directory / old.name).relative_to(REC))
+    entries.append(stored_end(current, commit))
+    write_ending_journal(entries)
+
+
+def seed_endings():
+    marker = git_dir() / "ptt-seeded-endings"
+    if marker.exists():
+        return
+    entries = []
+    for end in ended_holds(include_own=True):
+        if recent_end(end):
+            rel = str(end["path"].relative_to(REC))
+            commit = git("log", "-1", "--format=%H", "--", rel).stdout.strip()
+            if commit:
+                entries.append(stored_end(end, commit))
+    write_ending_journal(entries)
+    write_status_marker(marker, "1\n")
 
 
 def inbox_mark_file(name):
@@ -2914,8 +3132,73 @@ def pending_done_merge(task, headers):
     return header, moved_merge_commit(number, subject, header.parent)
 
 
+def seed_activity():
+    marker = git_dir() / "ptt-seeded-activity"
+    if marker.exists():
+        return
+    for task in infos():
+        if task["place"] != "open":
+            continue
+        directory = task["dir"]
+        # A prior installation may already have backfilled a merge event.
+        # Importing history is not evidence that the task is active today.
+        exclusions = [":(exclude)" + str(e["path"].relative_to(REC))
+                      for e in events(directory) if e.get("seeded") == "yes" and e["kind"] in ("merge", "ready-wait")]
+        stamp = git("log", "-1", "--format=%ct", "--", str(directory.relative_to(REC)),
+                    *exclusions, check=False).stdout.strip()
+        if stamp:
+            write_holder_or_task_marker("ptt-task-write", directory.name, stamp)
+    for name, _, _ in holdings():
+        stamp = last_write(name)
+        if stamp is not None:
+            write_holder_or_task_marker("ptt-holder-write", name, stamp)
+    write_status_marker(marker, "1\n")
+
+
+def seed_inbox_bases():
+    marker = git_dir() / "ptt-seeded-inbox-bases"
+    if marker.exists():
+        return
+    for name, directory, _ in holdings():
+        if (git_dir() / "ptt-inbox-base" / name).is_file():
+            continue
+        # A receipt is separate: its absence must still resolve to the take.
+        take = next(e for e in reversed(events(directory)) if e["kind"] == "take")
+        commit = git("log", "-1", "--format=%H", "--", str(take["path"].relative_to(REC))).stdout.strip()
+        if commit:
+            write_holder_or_task_marker("ptt-inbox-base", name, commit)
+    write_status_marker(marker, "1\n")
+
+
+def seed_ready_waits():
+    marker = git_dir() / "ptt-seeded-ready-waits"
+    if marker.exists():
+        return
+    tasks = infos()
+    closes = {i["number"]: i["close_event"] for i in tasks if i["close_event"]}
+    for task in tasks:
+        if task["state"] != "ready" or any("ready_since" in e for e in events(task["dir"])):
+            continue
+        path = ready_event(task["ready_changes"], closes)
+        if path:
+            stamp = record_since(path)
+            add_event(task["dir"], "ready-wait", dict(ready_since=stamp or "unknown", seeded="yes"),
+                      "", f"task {tid(task['number'])}: backfill ready wait", activity=False)
+    write_status_marker(marker, "1\n")
+
+
 def cmd_seed_live(a):
     """Backfill live task facts once, under the same records lock as writers."""
+    migrated = git_dir() / "ptt-seeded-handovers"
+    if not migrated.exists():
+        handovers({name: sessions[-1] for name, _, sessions in holdings()}, clean=True)
+        write_status_marker(migrated, "1\n")
+    seed_activity()
+    seed_inbox_bases()
+    seed_ready_waits()
+    seed_endings()
+    seed_recorded_sessions()
+    seed_pending_cleanup()
     marker = git_dir() / "ptt-seeded-task-merges"
     if marker.is_file():
         return
@@ -2933,7 +3216,7 @@ def cmd_seed_live(a):
             continue
         fields = dict(merge_fields(directory, commit), seeded="yes")
         add_event(task["dir"], "merge", fields, "",
-                  f"task {tid(task['number'])}: backfill merged request {directory.name[:6]}")
+                  f"task {tid(task['number'])}: backfill merged request {directory.name[:6]}", activity=False)
     write_status_marker(marker, "1\n")
 
 
@@ -3427,7 +3710,8 @@ def run_main():
     need(Path(own).resolve() == git_dir(), "ptt runs only in the primary checkout of the "
          "records repository, not in a linked worktree: all sessions must share one state")
     run = globals()["cmd_" + a.cmd.replace("-", "_")]
-    with lock() if a.cmd in MUTATING else nullcontext():
+    writing = a.cmd in MUTATING or (a.cmd == "handover" and not a.check)
+    with lock() if writing else nullcontext():
         clear_record_caches()
         check_format()
         if a.cmd in MUTATING:

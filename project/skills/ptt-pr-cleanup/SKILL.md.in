@@ -52,7 +52,10 @@ from the decision list below.
 3. Run the approved commands in order, one request at a time. If one fails,
    skip that request's remaining commands, report, and go on only with
    independent requests. Finish with the listed `git worktree prune`.
-4. For each request with something removed, write `MMMM-cleanup.md` (one
+4. Check the resulting plan. Record each approved request whose cleanup
+   finished, including one with nothing left to remove. If commands ran but
+   other work remains, set `complete: no` so the request stays pending.
+   For each of these requests, write `MMMM-cleanup.md` (one
    more than the highest `MMMM`) and record only those files:
    `<records>/bin/ptt record -m "pr NNNNNN: cleanup" <files>`.
 5. Run `pr gc` again and report what remains. In
@@ -73,6 +76,7 @@ session: <holder name>
 date: <YYYY-MM-DD>
 head: <full SHA of the decided head>
 cooldown_days: <N>
+complete: <yes when finished, otherwise no>
 ---
 
 # Cleanup
