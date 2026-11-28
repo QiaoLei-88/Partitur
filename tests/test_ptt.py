@@ -1276,6 +1276,21 @@ else:
                  session="I")
         self.assertNotIn("to-integrator", self.ptt("inbox", i).stdout)
 
+    def test_note_without_author_reaches_recipient_even_when_commit_names_them(self):
+        designer = self.designer()
+        notes = self.rec / "handoff/notes"
+        notes.mkdir(parents=True)
+        (notes / "legacy.md").write_text("---\nto: designer\n---\n")
+        (notes / "own.md").write_text(f"---\nto: designer\nfrom: {designer}\n---\n")
+        run("git", "-C", self.rec, "add", "handoff/notes")
+        run("git", "-C", self.rec, "commit", "-qm", f"notes by {designer}")
+        rows = json.loads(self.ptt("status", "--json").stdout)["rows"]
+        self.assertEqual([(r["item"], r["actor"]) for r in rows if r["step"] == "read the note"],
+                         [("note legacy.md", designer)])
+        inbox = self.ptt("inbox", designer).stdout
+        self.assertIn("a note to you: handoff/notes/legacy.md", inbox)
+        self.assertNotIn("own.md", inbox)
+
     def test_note_stamps_and_recorded_owner(self):
         designer = self.designer()
         note = self.rec / "handoff/notes/probe.md"

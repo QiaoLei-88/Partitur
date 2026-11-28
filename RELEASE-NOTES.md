@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- The inbox and status show older notes without `from:` to their recipient.
+  They no longer search commit subjects to infer the author.
+
 - Handover now prompts you to rename the old conversation with the suffix
   `handed` before continuing the holder in a fresh session.
 

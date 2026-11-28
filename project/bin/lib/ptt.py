@@ -2436,12 +2436,6 @@ def head_commit():
     return git("rev-parse", "HEAD").stdout.strip()
 
 
-@record_cache
-def note_creation_subjects(path):
-    return git("--literal-pathspecs", "log", "--diff-filter=A", "--format=%s", "--",
-               str(path.relative_to(REC)), check=False).stdout
-
-
 def note_for(f, name, held):
     """Whether the note handoff/notes/F is to NAME, holding `held`, and not
     by it: its `to:` names a role (`designer`, `integrator`) or a task;
@@ -2453,11 +2447,7 @@ def note_for(f, name, held):
     if to != ("integrator" if held == ("role", "integrator") else
               held[1]["number"] if held[0] == "task" else None):
         return False
-    author = front_matter(path)[0].get("from")
-    if author:
-        return author != name
-    added = note_creation_subjects(path)
-    return not re.search(rf"by {re.escape(name)}\b(?![.-])", added)
+    return front_matter(path)[0].get("from") != name
 
 
 def unaddressed(f):

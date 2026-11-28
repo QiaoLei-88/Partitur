@@ -155,6 +155,7 @@ request it is the commit of the latest message, also returned in
 `requests[].since`. New task and role events store the UTC timestamp in `date:`.
 A changed note records its holder in `from:` (`user` for an unbound writer)
 and resets `updated:` to the recording time. Only the author may edit it.
+A note without `from:` has an unknown author and is shown to its recipient.
 Status uses the Git commit time for older date-only events and notes without
 `updated:`. A
 ready task waits from release or return by its holder, or from the closure
