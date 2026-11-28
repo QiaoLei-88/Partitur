@@ -693,7 +693,7 @@ def record(message, add=(), remove=(), created=(), undo=None, prepare=None, acti
     if len(changes) > 10:
         listed.append(f"... ({len(changes)} files total)")
     print(f"recorded {commit}: {', '.join(listed)}", file=sys.stderr)
-    announce_nudges(commit)
+    announce_nudges(commit, changes)
     return True
 
 
@@ -702,28 +702,39 @@ def nudges_on():
     return not f.exists() or f.read_text().strip() != "off"
 
 
-def nudge_targets(commit):
+def nudge_targets(commit, changes):
     """(holder, session name, session ID) of each holder other than the writer
     to whom records `commit` gave news: an item its inbox shows as new, a
     subordinate's status.md update aside, or the end of its hold by someone
     else. The session name is None if none was recorded."""
-    if not git("rev-parse", "-q", "--verify", f"{commit}^", check=False).stdout.strip():
+    parent = git("rev-parse", "-q", "--verify", f"{commit}^", check=False).stdout.strip()
+    if not parent:
         return []
     out = []
+    diff = holder_diffs({parent})[parent]
     for name, d, sessions in holdings():
-        held = held_by(name)
-        if name == ACTOR or not held:
+        if name == ACTOR:
             continue
-        lines = news(name, held, f"{commit}^")
-        if [x for x in lines if not re.match(r"read T\S+ status\.md:", x)]:
+        items = set()
+        news(name, held_by(name), parent, items=items, diff=diff)
+        if any(area != "tasks" or filename != "status.md" for area, _, filename in items):
             out.append((name, session_name_of(d), sessions[-1]))
-    changed = set(git("diff-tree", "--root", "--no-commit-id", "--name-only", "-r", "-M",
-                      "--diff-filter=A",
-                      commit).stdout.split())
-    for e in ended_holds():
-        if (str(e["path"].relative_to(REC)) in changed and e["name"] != ACTOR
-                and not e["path"].name.endswith("-cancel.md")):
-            out.append((e["name"], e["session_name"], e["sessions"][-1]))
+    # Only newly added leave or close events can notify a former holder.
+    for change in changes:
+        status, *paths = change.split("\t")
+        path = REC / paths[-1]
+        if status != "A" or not re.fullmatch(r"\d{4}-(?:leave|close)\.md", path.name):
+            continue
+        directory = path.parent
+        if directory == ROLES / "integrator":
+            what = "the integrator role"
+        elif directory.parent.parent == TASKS and TASK_DIR.fullmatch(directory.name):
+            what = directory.name.split("-", 1)[0]
+        else:
+            continue
+        for e in ended_holds(directories=[(what, directory)]):
+            if e["path"] == path and e["name"] != ACTOR:
+                out.append((e["name"], e["session_name"], e["sessions"][-1]))
     return list(dict.fromkeys(out))
 
 
@@ -793,11 +804,11 @@ def carry_line(name, session, tool):
     return f"in {address} ({TOOL_LABELS.get(tool, tool)}) type {command}"
 
 
-def announce_nudges(commit):
+def announce_nudges(commit, changes):
     """Queue Codex notices or print automatic/manual inbox notices.
     A failure here never undoes the commit."""
     try:
-        targets = nudge_targets(commit)
+        targets = nudge_targets(commit, changes)
         sender = (calling_tool() or session_tool(session_id())) if nudges_on() else None
     except Exception as err:
         note(f"nudge targets not computed: {err}")
