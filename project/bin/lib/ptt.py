@@ -632,6 +632,32 @@ def seed_pending_cleanup():
     write_status_marker(marker, "1\n")
 
 
+def committed_changes():
+    """Read the commit identity and its changed records in one Git snapshot."""
+    from codecs import escape_decode
+    lines = git("diff-tree", "--root", "--always", "--abbrev", "--format=%H %h %ct %P",
+                "--raw", "-r", "-M", "HEAD").stdout.splitlines()
+    full, short, stamp, *parents = lines[0].split()
+    changes, before, after = [], {}, {}
+    for line in lines[1:]:
+        if not line:
+            continue
+        metadata, paths = line.split("\t", 1)
+        _, _, old, new, status = metadata.split()
+        changes.append(status + "\t" + paths)
+        names = paths.split("\t")
+        # Keep Git's original quoting for the printed change list. Notifications
+        # use filesystem paths, as with a NUL-delimited inbox diff.
+        names = [os.fsdecode(escape_decode(os.fsencode(name[1:-1]))[0])
+                 if name.startswith('"') else name for name in names]
+        first, last = tree_key(names[0]), tree_key(names[-1])
+        if first and status != "A":
+            before[first[0]] = (first[1], old)
+        if last and status != "D":
+            after[last[0]] = (last[1], new)
+    return full, short, stamp, parents[0] if parents else None, changes, (before, after)
+
+
 def record(message, add=(), remove=(), created=(), undo=None, prepare=None, activity=True, inbox_for=None, ending=None):
     """Commit exactly `add` and `remove` (paths in the working tree, files or
     directories) as one commit, leaving everything else staged alone. The
@@ -678,13 +704,11 @@ def record(message, add=(), remove=(), created=(), undo=None, prepare=None, acti
         raise
     STATUS_CHANGED = True
     clear_record_caches()
-    full, commit, stamp = git("show", "-s", "--format=%H %h %ct", "--no-notes", "HEAD").stdout.split()
+    full, commit, stamp, parent, changes, diff = committed_changes()
     if ending:
         record_ending(ending, full)
     if inbox_for:
         write_holder_or_task_marker("ptt-inbox-base", inbox_for, full)
-    changes = git("diff-tree", "--root", "--no-commit-id", "--name-status", "-r", "-M",
-                  commit).stdout.splitlines()
     for change in changes:
         status, *paths = change.split("\t")
         parts = Path(paths[-1]).parts
@@ -700,7 +724,7 @@ def record(message, add=(), remove=(), created=(), undo=None, prepare=None, acti
     if len(changes) > 10:
         listed.append(f"... ({len(changes)} files total)")
     print(f"recorded {commit}: {', '.join(listed)}", file=sys.stderr)
-    announce_nudges(commit, changes)
+    announce_nudges(commit, parent, changes, diff)
     return True
 
 
@@ -709,16 +733,14 @@ def nudges_on():
     return not f.exists() or f.read_text().strip() != "off"
 
 
-def nudge_targets(commit, changes):
+def nudge_targets(parent, changes, diff):
     """(holder, session name, session ID) of each holder other than the writer
     to whom records `commit` gave news: an item its inbox shows as new, a
     subordinate's status.md update aside, or the end of its hold by someone
     else. The session name is None if none was recorded."""
-    parent = git("rev-parse", "-q", "--verify", f"{commit}^", check=False).stdout.strip()
     if not parent:
         return []
     out = []
-    diff = holder_diffs({parent})[parent]
     for name, d, sessions in holdings():
         if name == ACTOR:
             continue
@@ -811,11 +833,11 @@ def carry_line(name, session, tool):
     return f"in {address} ({TOOL_LABELS.get(tool, tool)}) type {command}"
 
 
-def announce_nudges(commit, changes):
+def announce_nudges(commit, parent, changes, diff):
     """Queue Codex notices or print automatic/manual inbox notices.
     A failure here never undoes the commit."""
     try:
-        targets = nudge_targets(commit, changes)
+        targets = nudge_targets(parent, changes, diff)
         sender = (calling_tool() or session_tool(session_id())) if nudges_on() else None
     except Exception as err:
         note(f"nudge targets not computed: {err}")
