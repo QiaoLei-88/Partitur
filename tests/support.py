@@ -22,13 +22,13 @@ os.environ["XDG_CACHE_HOME"] = os.environ["PARTITUR_TEST_CACHE"]
 
 
 def copy_tools(bin_dir, *names):
-    """Install the tools `names` into bin_dir as install does: each script in
-    bin/, its code and the loader in bin/lib/."""
-    (bin_dir / "lib").mkdir(parents=True, exist_ok=True)
-    shutil.copy(PROJECT_BIN / "lib" / "partitur_loader.py", bin_dir / "lib")
+    """Copy the named launchers and the complete library shipped by install."""
+    lib = bin_dir / "lib"
+    lib.mkdir(parents=True, exist_ok=True)
+    for module in (PROJECT_BIN / "lib").glob("*.py"):
+        shutil.copy(module, lib)
     for name in names:
         shutil.copy(PROJECT_BIN / name, bin_dir / name)
-        shutil.copy(PROJECT_BIN / "lib" / f"{name}.py", bin_dir / "lib")
 
 
 def load_tool(bin_dir, name):

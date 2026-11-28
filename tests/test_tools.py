@@ -17,7 +17,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from support import copy_tools, load_tool
+from support import PROJECT_BIN, copy_tools, load_tool
 
 HERE = Path(__file__).resolve().parent.parent
 INSTALL = HERE / "bin" / "install"
@@ -347,8 +347,10 @@ class BytecodeCache(unittest.TestCase):
         path.write_bytes(importlib.util.MAGIC_NUMBER
                          + marshal.dumps(compile("print('from the cache')", "pr", "exec")))
         self.assertEqual(self.pr_help(), "from the cache\n")
-        self.assertEqual(sorted(p.name for p in self.root.joinpath("records").rglob("*")),
-                         ["bin", "lib", "partitur_loader.py", "pr", "pr.py"])
+        records = self.root / "records"
+        expected = {"bin", "bin/lib", "bin/pr"}
+        expected.update(f"bin/lib/{p.name}" for p in (PROJECT_BIN / "lib").glob("*.py"))
+        self.assertEqual({p.relative_to(records).as_posix() for p in records.rglob("*")}, expected)
 
     def test_copies_of_the_same_code_share_one_file(self):
         self.pr_help()
@@ -1047,7 +1049,7 @@ class InstallProject(unittest.TestCase):
         listing = run("python3", str(ws / "bin" / "pr"), "list").stdout
         self.assertIn("no open requests", listing)
         self.assertEqual(sorted(p.name for p in (ws / "bin" / "lib").iterdir()),
-                         ["partitur_loader.py", "pr.py", "ptt.py", "test-run.py"])
+                         sorted(p.name for p in (PROJECT_BIN / "lib").glob("*.py")))
         self.assertEqual(list(self.root.rglob("__pycache__")), [])
 
     def test_one_tool_only(self):
