@@ -733,21 +733,30 @@ INBOX_COMMANDS = {"claude": "/ptt-inbox", "codex": "$ptt-inbox", "agy": "/ptt-in
 TOOL_CHOICES = ("claude", "codex", "agy", "any")
 
 
-def recorded_tools():
-    """Session ID -> the tool its take or resume events recorded (`session_tool`)."""
-    dirs = [d for d in ROLES.iterdir() if d.is_dir()] if ROLES.is_dir() else []
-    dirs += [d for _, _, d in all_tasks()]
-    return {e["session_id"]: e["session_tool"] for d in dirs for e in events(d)
-            if e["kind"] in ("take", "resume") and e.get("session_id") and e.get("session_tool")}
+@record_cache
+def marker_directory(group):
+    directory = git_dir() / group
+    return directory if directory.is_dir() else None
 
 
-def session_tool(sid, recorded=None):
+@record_cache
+def saved_tool(sid):
+    directory = marker_directory("ptt-session-tools")
+    if directory is None:
+        return None
+    try:
+        return (directory / lookup_key(sid)).read_text().strip()
+    except FileNotFoundError:
+        return None
+
+
+def session_tool(sid, known=None):
     """A recorded session's tool: as its take or resume event recorded it;
     for events without `session_tool` (written before it), inferred from the
     UUID version; unfamiliar IDs stay unknown."""
     if not sid:
         return "unknown"
-    tool = (recorded_tools() if recorded is None else recorded).get(sid)
+    tool = known or saved_tool(sid)
     if tool:
         return tool
     # shortcut for older records: UUID versions identified the tools of that time.
@@ -789,8 +798,7 @@ def announce_nudges(commit):
     A failure here never undoes the commit."""
     try:
         targets = nudge_targets(commit)
-        recorded = recorded_tools()
-        sender = (calling_tool() or session_tool(session_id(), recorded)) if nudges_on() else None
+        sender = (calling_tool() or session_tool(session_id())) if nudges_on() else None
     except Exception as err:
         note(f"nudge targets not computed: {err}")
         return
@@ -799,7 +807,7 @@ def announce_nudges(commit):
     inbox = REC.relative_to(REC.parent) / "bin" / "ptt"
     nudged = False
     for name, session, sid in targets:
-        tool = session_tool(sid, recorded)
+        tool = session_tool(sid)
         text = f"new in your inbox (records {commit}); run `{inbox} inbox {name}`"
         if sender == "claude" and session and tool == "claude":
             print(f"nudge: {session} ({TOOL_LABELS[tool]}): {text}", file=sys.stderr)
@@ -1180,14 +1188,13 @@ def hash_windows(sid):
     return out or [group]
 
 
-def recorded_session_names(sid):
-    """Session names recorded by sessions other than `sid`."""
-    dirs = [d for d in ROLES.iterdir() if d.is_dir()] if ROLES.is_dir() else []
-    dirs += [d for _, _, d in all_tasks()]
-    return {e[field] for d in dirs for e in events(d)
-            for field, identity in (("session_name", "session_id"),
-                                    ("ended_session_name", "ended_session_id"))
-            if e.get(field) and e.get(identity) != sid}
+def name_reserved(name, sid):
+    import json
+    try:
+        owners = json.loads((git_dir() / "ptt-session-names" / lookup_key(name)).read_text())
+    except FileNotFoundError:
+        return False
+    return any(owner != sid for owner in owners)
 
 
 def end_session(d, suffix):
@@ -1198,9 +1205,8 @@ def end_session(d, suffix):
     bound = bindings[-1]
     sid = bound.get("session_id")
     prefix = bound["session_name"].rsplit("-", 1)[0] + "-" + suffix
-    taken = recorded_session_names(sid)
     name, n = prefix, 1
-    while name in taken:
+    while name_reserved(name, sid):
         n += 1
         name = f"{prefix}-{n}"
     return dict(ended_session_id=sid, ended_session_name=name)
@@ -1217,9 +1223,8 @@ def new_session_name(holder, sid):
     """The name for session `sid` of `holder`, unique in the records; the
     caller holds the lock."""
     prefix = f"{project_code()}-{holder_code(holder)}"
-    taken = recorded_session_names(sid)
     for h in hash_windows(sid):
-        if f"{prefix}-{h}" not in taken:
+        if not name_reserved(f"{prefix}-{h}", sid):
             return f"{prefix}-{h}"
     die(f"no unique session name for {holder} from session ID {sid}")
 
@@ -2913,7 +2918,7 @@ def ended_holds(include_own=False, directories=None):
                 if line or include_own:
                     ending = {"close": "closed", "cancel": "cancelled", "leave": "left"}[k]
                     out.append(dict(name=name, sessions=sessions, path=e["path"], line=line,
-                                    tool=session_tool(sessions[-1], {sessions[-1]: tool}),
+                                    tool=session_tool(sessions[-1], tool),
                                     end="freed" if e.get("freed_by") else ending, date=e.get("date"),
                                     session_name=session_name,
                                     ended_session_id=e.get("ended_session_id"),
@@ -3364,14 +3369,13 @@ def live_holders(tasks):
 def status_holders(tasks):
     holders, unread = [], {}
     live = list(live_holders(tasks))
-    recorded = recorded_tools()       # read the events once, not once per holder
     marks = valid_marks(h["name"] for h, _, _ in live)
     bases = {h["name"]: inbox_base(h["name"], d, marks) for h, _, d in live}
     diffs = holder_diffs(set(bases.values()))
     for identity, held, d in live:
         name = identity["name"]
         items = set()
-        identity["tool"] = session_tool(identity["session_id"], recorded)
+        identity["tool"] = session_tool(identity["session_id"])
         permitted = "any" if identity["role"] else held[1]["tool"]
         _, identity["resume"] = start_lines(f"ptt-resume {name}", name, permitted)
         base = bases[name]
@@ -3457,11 +3461,10 @@ def records_status():
                                   session_name=e["session_name"],
                                   ended_session_name=e["ended_session_name"])))
     unseen = unseen_ends([e for e, _ in ended])
-    recorded = recorded_tools() if unseen else None
     for e, entry in ended:
         entry["seen"], entry["carry_command"] = e["path"] not in unseen, None
         if not entry["seen"] and e["sessions"][-1]:
-            tool = session_tool(e["sessions"][-1], recorded)
+            tool = session_tool(e["sessions"][-1], e["tool"])
             entry["carry_command"] = dict(tool=tool, text=INBOX_COMMANDS.get(tool))
     ended = [entry for _, entry in ended]
     return dict(format=2, nudges=nudges_on(), rows=rows, holders=holders, ended=ended,
