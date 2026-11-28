@@ -56,6 +56,7 @@ task; a task is given by its ID, `T0007` (also `0007` or `7`), sub-task
   ptt close TASK --as NAME         supervisor: accept the report; the hold ends
   ptt reopen TASK --as NAME --reason TEXT   supervisor: reject the report
   ptt cancel TASK --as NAME --reason TEXT   supervisor: cancel a task nobody holds
+  ptt seed-live                    install --update runs this to backfill pending task merges
   ptt pr-move N merged|closed -m MESSAGE [--as NAME]
                                    integrator: move a decided request, recorded at once
   ptt record -m MESSAGE [--as NAME] PATH...
@@ -708,9 +709,8 @@ def record_time():
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(stamp))
 
 
-def add_event(d, kind, fields, body, message, also=()):
-    """Write the next event in d and commit it, with the new files in `also`;
-    the caller holds the lock."""
+def write_event(d, kind, fields, body=""):
+    """Create an event under the records lock. The caller commits its path."""
     evs = events(d)
     n = (evs[-1]["n"] if evs else 0) + 1
     path = d / f"{n:04d}-{kind}.md"
@@ -718,10 +718,17 @@ def add_event(d, kind, fields, body, message, also=()):
     text = "---\n" + "".join(f"{k}: {clean(v)}\n" for k, v in fields.items()) + "---\n"
     if body:
         text += "\n" + body.strip() + "\n"
-    new_dir = [] if d.exists() else [d]
-    d.mkdir(parents=True, exist_ok=True)
     with open(path, "x") as f:
         f.write(text)
+    return path
+
+
+def add_event(d, kind, fields, body, message, also=()):
+    """Write the next event in d and commit it, with the new files in `also`;
+    the caller holds the lock."""
+    new_dir = [] if d.exists() else [d]
+    d.mkdir(parents=True, exist_ok=True)
+    path = write_event(d, kind, fields, body)
     record(message, add=[path, *also], created=[path, *also, *new_dir])
     return path
 
@@ -2010,6 +2017,18 @@ def cmd_cancel(a):
     print(f"task {tid(i['number'])} cancelled")
 
 
+def moved_merge_commit(number, subject, directory):
+    match = re.match(rf"pr {number}: merged as ([0-9a-f]{{4,64}})\b", subject)
+    if match:
+        return match[1]
+    decision = pr_tool()["decision"](directory, fields=message_fields) or {}
+    return decision.get("merge_commit") or "unknown"
+
+
+def merge_fields(directory, commit):
+    return dict(request=directory.name[:6], request_dir=directory.name, merge_commit=commit)
+
+
 def cmd_pr_move(a):
     number = a.request.lower().removeprefix("pr-").zfill(6)
     hits = sorted((REC / "pr" / "open").glob(f"{number}-*"))
@@ -2020,8 +2039,23 @@ def cmd_pr_move(a):
     need(not dirty, f"{src.relative_to(REC)} has unrecorded changes; record them first:\n" + dirty)
     target = REC / "pr" / a.to / src.name
     target.parent.mkdir(parents=True, exist_ok=True)
-    os.rename(src, target)
-    record(a.message, add=[target], remove=[src], undo=lambda: os.rename(target, src))
+    event = None
+    header = src / "0001-request.md"
+    if a.to == "merged" and header.is_file():
+        task = front_matter(header)[0].get("task", "")
+        if re.fullmatch(r"T\d{4}(?:\.\d+)*", task):
+            directory = next((TASKS / "open").glob(f"{task}-*"), None)
+            if directory:
+                commit = moved_merge_commit(number, a.message, src)
+                event = write_event(directory, "merge", merge_fields(src, commit))
+    try:
+        os.rename(src, target)
+    except OSError:
+        if event:
+            event.unlink()
+        raise
+    record(a.message, add=[target, *([event] if event else [])], remove=[src],
+           created=[event] if event else [], undo=lambda: os.rename(target, src))
     print(f"request {number} moved to pr/{a.to}")
 
 
@@ -2877,13 +2911,30 @@ def pending_done_merge(task, headers):
         return None
     header = added[0]
     number = header.parent.name[:6]
-    match = re.match(rf"pr {number}: merged as ([0-9a-f]{{4,64}})\b", subject)
-    if match:
-        commit = match[1]
-    else:
-        decision = pr_tool()["decision"](header.parent, fields=message_fields) or {}
-        commit = decision.get("merge_commit") or "unknown"
-    return header, commit
+    return header, moved_merge_commit(number, subject, header.parent)
+
+
+def cmd_seed_live(a):
+    """Backfill live task facts once, under the same records lock as writers."""
+    marker = git_dir() / "ptt-seeded-task-merges"
+    if marker.is_file():
+        return
+    tasks = [i for i in infos() if i["holder"]]
+    merged = merged_task_requests(tasks, [])
+    for task in tasks:
+        headers = merged.get(tid(task["number"]), [])
+        pending = pending_done_merge(task, headers) if headers else None
+        if pending is None:
+            continue
+        header, commit = pending
+        directory = header.parent
+        if any(e["kind"] == "merge" and e.get("request_dir") == directory.name
+               for e in events(task["dir"])):
+            continue
+        fields = dict(merge_fields(directory, commit), seeded="yes")
+        add_event(task["dir"], "merge", fields, "",
+                  f"task {tid(task['number'])}: backfill merged request {directory.name[:6]}")
+    write_status_marker(marker, "1\n")
 
 
 def ready_event(changes, close_events):
@@ -3269,7 +3320,7 @@ def cmd_inbox(a):
 
 
 MUTATING = {"take", "resume", "leave", "approve-leave", "free", "mktask", "ready", "amend", "adopt",
-            "done", "close", "reopen", "cancel", "record", "pr-move"}
+            "done", "close", "reopen", "cancel", "record", "pr-move", "seed-live"}
 
 
 def check_format():
@@ -3323,6 +3374,7 @@ def run_main():
         for opt, kw in options.items():
             p.add_argument("--" + opt, **kw)
         return p
+    add("seed-live")
     add("who")
     add("status", json=dict(action="store_true"))
     add("nudges")

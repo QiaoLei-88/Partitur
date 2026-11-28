@@ -123,6 +123,18 @@ may have changed. Readers also refresh on a slow heartbeat for changes
 to run directories, code repositories, the clock, uncommitted records,
 and writes that bypass `ptt` (including plain Git in the records).
 
+When `ptt pr-move N merged` moves a request for an open task, the same
+records commit adds `MMMM-merge.md` in that task directory. Its `request`,
+`request_dir` and `merge_commit` identify the moved request and code merge.
+The move subject supplies the commit; an imported decision can supply
+`merge_commit`. If both lack it, the event records `unknown`.
+`install --update` runs the locked `ptt seed-live` operation to backfill
+the last merge still awaiting a done report for each held task, including
+tasks with an open request. A seeded event has `seeded: yes`; its recording
+date is the update time. The Git directory's `ptt-seeded-task-merges`
+marker records completion. Repeating the operation preserves existing
+records; a missing completion marker retries the migration.
+
 A held task with a merged request and no open request has one
 `write the done report` row until a done report follows its latest merge.
 The item names the task, the last request moved to `pr/merged` and its

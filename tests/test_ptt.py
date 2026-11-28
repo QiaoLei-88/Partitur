@@ -328,6 +328,57 @@ else:
         self.assertIn("pr 000001: submit (by track-T0001)", log)
         self.assertIn("pr 000001: merged (by integrator-1)", log)
 
+    def test_task_merge_event_and_legacy_backfill(self):
+        designer = self.designer()
+        number = self.task("probe", designer)
+        holder = self.ptt("take", number).stdout.strip()
+        task = self.rec / "tasks/open" / f"{number}-probe"
+        pins = self.request_pins()
+
+        def request(n):
+            path = self.rec / "pr/open" / f"{n:06d}-probe"
+            path.mkdir(parents=True)
+            (path / "0001-request.md").write_text(
+                f"---\n{pins}\ntask: {number}\nsession: {holder}\n---\n")
+            self.ptt("record", "-m", "submit", str(path))
+            return path
+
+        first = request(1)
+        merged = self.rec / "pr/merged"
+        merged.mkdir()
+        # A legacy move predates merge events and the open request hides its wait.
+        run("git", "-C", self.rec, "mv", str(first), str(merged / first.name))
+        run("git", "-C", self.rec, "commit", "-qm", "pr 000001: merged as 1234abcd")
+        second = request(2)
+        self.ptt("seed-live")
+        event, = task.glob("*-merge.md")
+        self.assertIn("merge_commit: 1234abcd", event.read_text())
+        self.assertIn("seeded: yes", event.read_text())
+        baseline = event.read_bytes()
+        head = run("git", "-C", self.rec, "rev-parse", "HEAD").stdout
+        (self.rec / ".git/ptt-seeded-task-merges").unlink()
+        self.ptt("seed-live")
+        self.assertEqual(head, run("git", "-C", self.rec, "rev-parse", "HEAD").stdout)
+
+        hook = self.rec / ".git/hooks/pre-commit"
+        hook.write_text("#!/bin/sh\nexit 1\n")
+        hook.chmod(0o755)
+        args = ("pr-move", "2", "merged", "-m", "pr 000002: merged as deadbeef")
+        self.assertIn("commit failed", self.refused(*args))
+        self.assertTrue(second.exists())
+        self.assertFalse((merged / second.name).exists())
+        self.assertEqual(list(task.glob("*-merge.md")), [event])
+        hook.unlink()
+        self.ptt(*args)
+        newest = max(task.glob("*-merge.md"))
+        self.assertIn("request: 000002\n", newest.read_text())
+        self.assertIn("merge_commit: deadbeef\n", newest.read_text())
+        changed = run("git", "-C", self.rec, "show", "--format=", "--name-only",
+                      "--no-renames", "HEAD").stdout.splitlines()
+        self.assertIn(str(newest.relative_to(self.rec)), changed)
+        self.assertIn("pr/merged/000002-probe/0001-request.md", changed)
+        self.assertEqual(event.read_bytes(), baseline)
+
     def test_holder_sees_amendments_since_its_take(self):
         d = self.designer()
         n = self.task("probe", d)
@@ -2400,6 +2451,8 @@ else:
                 return result
 
         d = observe("take", "designer", session="D")
+        observe("seed-live")
+        observe("seed-live", changes_token=False)
         charter = Path(observe("mktask", "probe", "--as", d))
         self.fill(charter)
         observe("ready", "1", "--as", d)

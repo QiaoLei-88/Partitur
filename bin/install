@@ -885,7 +885,10 @@ def records_lock(rec):
     atexit.register(ptt.release_dir, ptt.acquire(gitdir))
     f = open(gitdir / "ptt.lock", "w")
     fcntl.flock(f, fcntl.LOCK_EX)
-    return f
+    # Keep both locks until exit, including while updating live records.
+    atexit.register(f.close)
+    ptt.REC, ptt.TASKS, ptt.ROLES = rec, rec / "tasks", rec / "roles"
+    return ptt
 
 
 def merge_repos(repos, extra):
@@ -1338,6 +1341,10 @@ def scope_project(a, report):
         else:
             report("redundant", link, "linked for the user already; --update removes it")
     set_repos(a, root, rec, table, repos, add_repos, report)
+    if a.update:
+        held.cmd_seed_live(None)
+        if held.STATUS_CHANGED:
+            held.replace_text(held.status_token_path(), os.urandom(16).hex() + "\n")
     if stamp.exists():
         report.changes_pending = report_changes(state, a.update) and not a.update
     else:

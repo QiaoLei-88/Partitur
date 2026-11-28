@@ -6,6 +6,10 @@
   runs at a new request's head. The submit skill uses that rule and cites
   the run.
 
+- Moving a merged request for an open task records its request number and
+  merge commit in the task. Updating an older project backfills the last
+  merge for which a held task still owes a done report.
+
 - Status readers can discover a change token through `ptt status --json`
   (`status_token_path`) and read one small file to decide when to refresh.
   See “Project status” in `parameters.md` for the read order and heartbeat.
