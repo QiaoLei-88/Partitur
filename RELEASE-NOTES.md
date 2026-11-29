@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Request and reply errors use the code repository's Git abbreviations
+  for both the commit range and the listed commits. Unresolved SHAs print in full.
+
 - Give each non-merge commit a body explaining its intent and effect.
   Requests and replies pinning a head now list and refuse commits missing a body.
 

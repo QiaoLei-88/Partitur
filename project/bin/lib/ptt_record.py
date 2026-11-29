@@ -2,6 +2,7 @@
 
 import re
 import subprocess
+from functools import lru_cache
 from pathlib import Path
 
 
@@ -56,17 +57,29 @@ NOTE_HEADER = "---\nto: designer\n---"
 
 
 def check_commit_messages(name, repo, base, head):
+    full_sha = r"(?:[a-fA-F0-9]{40}|[a-fA-F0-9]{64})"
     for field, value in (("base", base), ("head", head)):
-        need(re.fullmatch(r"(?:[a-fA-F0-9]{40}|[a-fA-F0-9]{64})", value),
+        need(re.fullmatch(full_sha, value),
              f"{name}: {field} must name a full commit SHA")
     checkout = repo_checkouts().get(repo)
     need(checkout, f"{name}: unknown repo {repo!r} in pr/repos")
+    git_cmd = ["git", "-C", str(REC.parent / checkout)]
+
+    @lru_cache(maxsize=None)
+    def short_sha(sha):
+        # A full hex string alone passes rev-parse even if the object is absent.
+        resolved = subprocess.run([*git_cmd, "rev-parse", "--short", f"{sha}^{{object}}"],
+                                  capture_output=True)
+        return resolved.stdout.decode("ascii").strip() if resolved.returncode == 0 else sha
+
     commits = f"{base}^{{commit}}..{head}^{{commit}}"
     result = subprocess.run(
-        ["git", "-C", str(REC.parent / checkout), "log", "--no-patch", "--no-show-signature",
-         "--encoding=UTF-8", "-z", "--format=%h %P%x0a%B%x00%b", commits, "--"], capture_output=True)
+        [*git_cmd, "log", "--no-patch", "--no-show-signature",
+         "--encoding=UTF-8", "-z", "--format=%H %P%x0a%B%x00%b", commits, "--"], capture_output=True)
     if result.returncode:
-        die(f"{name}: cannot check commits in {repo}: {result.stderr.decode(errors='replace').strip()}")
+        detail = result.stderr.decode(errors="replace").strip()
+        detail = re.sub(rf"\b{full_sha}\b", lambda match: short_sha(match[0]), detail)
+        die(f"{name}: cannot check commits in {repo}: {detail}")
     try:
         log = result.stdout.decode("utf-8")
     except UnicodeDecodeError:
@@ -79,14 +92,14 @@ def check_commit_messages(name, repo, base, head):
         sha, *parents = header.split()
         lines = message.split("\n")
         if len(parents) < 2 and not body.strip():
-            missing_bodies.append(sha)
+            missing_bodies.append(short_sha(sha))
         for number, line in enumerate(lines, 1):
             limit = 72 if number == 1 else 100
             if len(line) > limit:
-                wide_lines.append(f"{sha} line {number}: {len(line)} characters (limit {limit})")
+                wide_lines.append(f"{short_sha(sha)} line {number}: {len(line)} characters (limit {limit})")
     errors = []
     if wide_lines:
-        errors.append(f"commit message too wide in {base[:7]}..{head[:7]} "
+        errors.append(f"commit message too wide in {short_sha(base)}..{short_sha(head)} "
                       "(subject limit 72, body limit 100)\n" + "\n".join(wide_lines))
     if missing_bodies:
         errors.append("missing commit message body: " + ", ".join(missing_bodies))

@@ -2268,6 +2268,7 @@ class Record(PttCase):
         integrator = self.ptt("take", "integrator", session="I").stdout.strip()
         self.request_pins()
         code = self.root / "code"
+        run("git", "-C", code, "config", "core.abbrev", "12")
         base = run("git", "-C", code, "rev-parse", "master").stdout.strip()
         directory = self.rec / "pr/open/000001-width"
         directory.mkdir(parents=True)
@@ -2293,7 +2294,7 @@ class Record(PttCase):
         def check_refusal(args):
             before = run("git", "-C", self.rec, "rev-parse", "HEAD").stdout
             error = self.refused(*args)
-            self.assertIn(f"commit message too wide in {base[:7]}..{bad_body[:7]} ", error)
+            self.assertIn(f"commit message too wide in {short(base)}..{short(bad_body)} ", error)
             self.assertIn(f"{short(bad_subject)} line 1: 73 characters (limit 72)", error)
             self.assertIn(f"{short(bad_body)} line 3: 101 characters (limit 100)", error)
             self.assertIn(f"{short(bad_body)} line 4: 102 characters (limit 100)", error)
@@ -2308,8 +2309,12 @@ class Record(PttCase):
         request = f"repo: code\nbase: {base}\nhead: "
         self.assertIn("base must name a full commit SHA",
                       self.refused(*write("0001-request.md", f"repo: code\nhead: {good}")))
-        self.assertIn("cannot check commits in code",
-                      self.refused(*write("0001-request.md", request + "0" * 40)))
+        unknown = "0" * len(base)
+        error = self.refused(*write("0001-request.md", request + unknown))
+        self.assertIn("cannot check commits in code", error)
+        self.assertIn(unknown, error)
+        self.assertIn(short(base), error)
+        self.assertNotIn(base, error)
         check_refusal(write("0001-request.md", request + bad_body))
         self.ptt(*write("0001-request.md", request + good))
         decision(2)
