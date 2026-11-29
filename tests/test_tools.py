@@ -612,7 +612,7 @@ class RunGc(unittest.TestCase):
         state = with_cleanup
         details = {row["item"]: row["detail"] for row in state["rows"]}
         self.assertEqual(details[f"{owner} has 1 run record to clean up"], {"holder": owner, "count": 1})
-        self.assertEqual(details["PR 2"], {"review": "0002", "recommendation": "merge",
+        self.assertEqual(details["PR 2"], {"request": 2, "review": "0002", "recommendation": "merge",
                                            "required": [], "author": "none", "disputed": []})
 
     def test_status_json_matches_documented_fields(self):

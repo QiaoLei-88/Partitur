@@ -150,7 +150,7 @@ neither the records nor the session ID identify a tool.
 | `status` | `format`, `nudges`, `status_token_path`, `rows`, `holders`, `ended`, `tasks`, `takeable`, `requests` | The current format is the integer 2. `nudges` is the project-wide boolean setting. The token path is absolute. The remaining fields are arrays of objects, empty when there are no entries. |
 | `rows[]` | `item`, `step`, `actor`, `since`, `seen`, `carry`, `carry_command`, `detail` | Each waiting item has a short label, a next step and an actor (holder name, user, vacant role/task or unknown). User rows precede rows grouped by actor. `since` gives the start time explained below. `seen` is false for an event new to that actor's inbox, true for a known inbox event outside its unread items, and null for a user, unbound actor or step without an inbox event. An unseen row supplies the exact manual `carry` line and a command object. Otherwise both are null. |
 | `rows[].carry_command` | `tool`, `text` | The target tool and the ready-to-paste command, such as `$ptt-inbox` for Codex. With an unknown tool the text is null and the manual line supplies a fallback. |
-| `rows[].detail` | `review`, `recommendation`, `required`, `author`, `disputed` | A request awaiting the user's review decision, explained below. A changes decision then waits on the author until a reply, which waits on the integrator for re-review. |
+| `rows[].detail` | `request`, `review`, `recommendation`, `required`, `author`, `disputed` | The integer request number and review details for a request awaiting the user's review decision, explained below. A changes decision then waits on the author until a reply, which waits on the integrator for re-review. |
 | `rows[].detail` | `holder`, `count` | A cleanup reminder identifies the creator and the number of run records with candidates. All other rows outside these two cases have null detail. |
 | `holders[]` | `name`, `role`, `task`, `kind`, `slug`, `level`, `supervisor`, `session_id`, `session_name`, `tool`, `resume`, `unseen`, `handover` | Each live holder has a name, role and/or task (null where inapplicable), kind, slug, numeric depth and supervisor. Session ID and recorded conversation name can be null. The tool is recorded by take or resume, or inferred from a legacy session ID. The unseen count is an integer. |
 | `holders[].handover` | `at`, `session_id`, `rename` | Null without a marker. Otherwise the object holds its UTC ISO 8601 time ending in `Z`, the session that left it, and the ready `/rename <recorded name>-handed` command (null without a recorded name). The marker applies while its hold and session binding continue. The holder's next attributed write removes it. Other holders' writes and status reads preserve it. A marker can exist while the session process still runs. |
@@ -183,7 +183,8 @@ review decision for presentation by the integrator. For a row with actor
 `PR <number> (T<short task number>)` (for example, `PR 42 (T12.1)`).
 It matches the entire step as `waiting for decision` or
 `waiting for decision on <nonempty text>`. These strings are display
-text. This interim dependency is to be replaced by structured data.
+text. On cores that provide `rows[].detail.request`, readers can use
+that integer to identify the request awaiting the user's review decision.
 
 In Pult `305729f` the in-session handover buttons described above are
 Claude Code only. Core supplies the tool-specific resume command in

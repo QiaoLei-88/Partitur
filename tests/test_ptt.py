@@ -2353,7 +2353,7 @@ class Record(PttCase):
         write("0001-request.md", requester + "\n" + pins, "", "D")
         write("0002-review.md", reviewer + "\nrecommendation: changes-requested", comments, "I")
         row = check_turn("waiting for decision", "waiting for decision", "user", None)
-        self.assertEqual(row["detail"], dict(review="0002", recommendation="changes-requested",
+        self.assertEqual(row["detail"], dict(request=49, review="0002", recommendation="changes-requested",
                                              required=["C1", "C2"], author="none", disputed=[]))
         self.assertIn("    review 0002, changes-requested, required: C1, C2",
                       self.ptt("status").stdout.splitlines())
@@ -2377,7 +2377,7 @@ class Record(PttCase):
         write("0007-reply.md", requester, "Decision 0006 implemented as approved.", "D")
         write("0008-review.md", reviewer + "\nrecommendation: merge", "No departures.", "I")
         row = check_turn("waiting for decision", "waiting for decision", "user", None)
-        self.assertEqual(row["detail"], dict(review="0008", recommendation="merge",
+        self.assertEqual(row["detail"], dict(request=49, review="0008", recommendation="merge",
                                              required=[], author="none", disputed=[]))
         write("0009-decision.md", f"author: user\nrecorded_by: {integrator}\ndecision: merge", "1 AtE: Merge.", "I")
         check_turn("decided merge, not applied", "decided merge, not applied", integrator, True)
@@ -2428,7 +2428,7 @@ class Record(PttCase):
         message("0003-response.md", response, "Agree with all changes as reviewed.", writer="D")
         self.assertIn("waiting for decision", step())
         row = self.status_row("PR 1", "waiting for decision", "user", None)
-        self.assertEqual(row["detail"], dict(review="0002", recommendation="changes-requested",
+        self.assertEqual(row["detail"], dict(request=1, review="0002", recommendation="changes-requested",
                                              required=["C1"], author="agrees", disputed=[]))
         self.assertIn("review 0002, changes-requested, required: C1, author agrees",
                       self.ptt("status").stdout)
@@ -2450,7 +2450,7 @@ class Record(PttCase):
         message("0009-review.md", f"session: {integrator}\nrecommendation: merge")
         self.assertIn("waiting for decision", step())
         row = self.status_row("PR 1", "waiting for decision", "user", None)
-        self.assertEqual(row["detail"], dict(review="0009", recommendation="merge",
+        self.assertEqual(row["detail"], dict(request=1, review="0009", recommendation="merge",
                                              required=[], author="none", disputed=[]))
         message("0010-response.md", fields + "\nreview: 0009", "Agree.", writer="D", error="unanswered")
 
@@ -2505,7 +2505,7 @@ class Record(PttCase):
                 self.assertEqual(user_rows, [])
             else:
                 row = self.status_row(item, step, "user", None)
-                self.assertEqual(row["detail"], dict(review="0002", recommendation="changes-requested",
+                self.assertEqual(row["detail"], dict(request=number, review="0002", recommendation="changes-requested",
                                                      required=["C2"], author="disputes", disputed=["C2"]))
                 text = self.ptt("status").stdout
                 self.assertIn("review 0002, changes-requested, required: C2, author disputes C2", text)
@@ -2932,16 +2932,16 @@ class Reading(PttCase):
                     "## Recommendation\nC3 (required): Example outside comments.")
         put("0002-review.md", "kind: review\nrecommendation: reject", comments)
         row = self.status_row("PR 1", "waiting for decision", "user", None)
-        self.assertEqual(row["detail"], dict(review="0002", recommendation="reject",
+        self.assertEqual(row["detail"], dict(request=1, review="0002", recommendation="reject",
                                              required=["C1"], author="none", disputed=[]))
         put("0003-review.md", "kind: review\nrecommendation: changes-requested", comments)
         put("0004-response.md", "kind: response\nreview: 0003", "Agree with all changes as reviewed.")
         row = self.status_row("PR 1", "waiting for decision", "user", None)
-        self.assertEqual(row["detail"], dict(review="0003", recommendation="changes-requested",
+        self.assertEqual(row["detail"], dict(request=1, review="0003", recommendation="changes-requested",
                                              required=["C1"], author="unknown", disputed=[]))
         put("0004-response.md", "kind: response\nreview: 0003\nstance: C2", "Private objection.")
         row = self.status_row("PR 1", "waiting for decision", "user", None)
-        self.assertEqual(row["detail"], dict(review="0003", recommendation="changes-requested",
+        self.assertEqual(row["detail"], dict(request=1, review="0003", recommendation="changes-requested",
                                              required=["C1"], author="disputes", disputed=["C2"]))
         for args in (("status",), ("status", "--json")):
             report = self.ptt(*args).stdout

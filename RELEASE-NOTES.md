@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Review decisions in status JSON now include the integer request number
+  in `rows[].detail.request`.
+
 - Handover appends `-handed` to the full recorded session name. Panels can
   use the same command from `holders[].handover.rename` in status JSON.
 

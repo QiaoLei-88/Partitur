@@ -185,7 +185,7 @@ def summarize(state, d, fields=front_matter, review_text=Path.read_text):
                     and (not conditional_response or comment in disputes)]
         if recommendation not in ("changes-requested", "merge", "reject"):
             recommendation = "unknown"
-        info["detail"] = dict(review=path.name[:4], recommendation=recommendation,
+        info["detail"] = dict(request=int(d.name[:6]), review=path.name[:4], recommendation=recommendation,
                               required=required)
         if marked:  # Existing response-based requests can finish their round after an upgrade.
             info["detail"].update(author=stance, disputed=disputes)
