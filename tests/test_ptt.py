@@ -152,8 +152,10 @@ class PttCase(unittest.TestCase):
     def designer(self):
         return self.ptt("take", "designer").stdout.strip()
 
-    def task(self, slug, by, kind="track", depends=None):
+    def task(self, slug, by, kind="track", depends=None, requests=1):
         extra = ["--depends", depends] if depends else []
+        if kind == "worker":
+            extra.extend(["--requests", str(requests)])
         path = Path(self.ptt("mktask", slug, "--as", by, "--kind", kind, *extra).stdout.strip())
         self.fill(path)
         number = path.parent.name.split("-")[0]
@@ -428,7 +430,7 @@ class Ptt(PttCase):
                 handover = native("handover", holder).stdout
                 if key:
                     generation = holder.split("-")[-1]
-                    self.assertIn(f"/rename prtr-intg-{generation}-handed\n", handover)
+                    self.assertIn(f"/rename prtr-intg-{generation}-a-handed\n", handover)
                     self.assertEqual("internal conversation title" in handover,
                                      key == "ANTIGRAVITY_CONVERSATION_ID")
                 else:
@@ -955,19 +957,52 @@ class Ptt(PttCase):
                            "session, rename it: /rename prtr-intg-{n}-abcdef\n"),
                           ("CODEX_THREAD_ID", "to show it, type: /rename "
                            "prtr-intg-{n}-abcdef\n"),
-                          ("ANTIGRAVITY_CONVERSATION_ID", "to show it, type: /rename "
-                           "prtr-intg-{n}-abcdef\n")):
+                          ("ANTIGRAVITY_CONVERSATION_ID", "to set the internal conversation title "
+                           "(not the pane title), type: /rename prtr-intg-{n}-abcdef\n")):
             with self.subTest(key=key):
                 env = dict(self.env(), **{key: f"0-0-0-0-{key[:2].lower()}00abcdef"})
                 r = run("python3", str(self.rec / "bin" / "ptt"), "take", "integrator", env=env)
                 n = r.stdout.strip().rsplit("-", 1)[1]
                 self.assertIn("\n" + line.format(n=n), r.stderr)
+                resumed = run("python3", str(self.rec / "bin" / "ptt"), "resume",
+                              f"integrator-{n}", env=env)
+                self.assertIn("\n" + line.format(n=n), resumed.stderr)
                 run("python3", str(self.rec / "bin" / "ptt"), "leave", f"integrator-{n}",
                     env=env)
 
 
 class Holding(PttCase):
     """Taking, resuming, handing over and leaving tasks and roles."""
+
+    def test_integrator_gets_the_request_list_on_take_and_resume(self):
+        hint = "requests: workspace/bin/pr list; read one with `pr show N`"
+        taken = self.ptt("take", "integrator", session="A")
+        holder = taken.stdout.strip()
+        for result in (taken, self.ptt("resume", holder, session="B"),
+                       self.ptt("resume", holder, session="B")):
+            self.assertIn(hint, result.stderr.splitlines())
+
+    def test_holder_gets_one_line_for_its_open_requests(self):
+        designer = self.designer()
+        task = self.task("work", designer)
+        pins = self.request_pins()
+        for n, scope in ((1, task), (2, "none"), (3, task), (4, task)):
+            directory = self.rec / "pr/open" / f"{n:06d}-work"
+            directory.mkdir(parents=True)
+            (directory / "0001-request.md").write_text(
+                f"---\nkind: request\ntask: {scope}\nsession: earlier\n{pins}\n---\n")
+            self.ptt("record", "-m", "submit", str(directory))
+        self.ptt("pr-settle", "closed", "4", "-m", "withdrawn")
+        taken = self.ptt("take", task, session="A")
+        resumed = self.ptt("resume", taken.stdout.strip(), session="B")
+        for result in (taken, resumed):
+            self.assertEqual([s for s in result.stderr.splitlines() if s.startswith("requests:")],
+                             ["requests: pr show 1, pr show 3"])
+
+    def test_holder_without_an_open_request_gets_no_request_hint(self):
+        taken = self.ptt("take", "designer", session="A")
+        for result in (taken, self.ptt("resume", taken.stdout.strip(), session="B")):
+            self.assertNotIn("requests:", result.stderr)
 
     def test_role_conflicts_refused_and_generations(self):
         self.assertEqual(self.designer(), "designer-g1")
@@ -1580,8 +1615,9 @@ class Holding(PttCase):
         me = self.ptt("whoami", session=a).stdout
         self.assertIn("session: this one\nsession name: prtr-dsgn-g1-123456\n", me)
         self.assertIn("In Claude Code, so that automatic messages reach this session, rename it: "
-                      "/rename prtr-dsgn-g1-123456; in Codex or Antigravity, to show it, type: /rename "
-                      "prtr-dsgn-g1-123456\n", me)
+                      "/rename prtr-dsgn-g1-123456; in Codex, to show it, type: /rename "
+                      "prtr-dsgn-g1-123456; in Antigravity, to set the internal conversation title "
+                      "(not the pane title), type: /rename prtr-dsgn-g1-123456\n", me)
         other = self.ptt("whoami", "designer-g1", session=b).stdout
         self.assertIn("session name: prtr-dsgn-g1-123456\n", other)
         self.assertNotIn("/rename", other)
@@ -1623,7 +1659,7 @@ class Holding(PttCase):
                           f"  Claude Code: claude -n {name} \"/ptt-take {what}\"\n"
                           f"  Codex: codex '$ptt-take {what}'\n", out)
         d = self.designer()
-        path = Path(self.ptt("mktask", "probe", "--as", d, "--kind", "worker").stdout.strip())
+        path = Path(self.ptt("mktask", "probe", "--as", d, "--kind", "worker", "--requests", "1").stdout.strip())
         self.fill(path)
         lines(self.ptt("ready", "1", "--as", d).stdout, "prtr-wrkr-t1", "1")
         # a blocked task cannot be taken yet: no lines
@@ -2052,7 +2088,7 @@ class Requests(PttCase):
         self.assertIn("seeded: yes", event.read_text())
         baseline = event.read_bytes()
         head = run("git", "-C", self.rec, "rev-parse", "HEAD").stdout
-        (self.rec / ".git/ptt-seeded-task-merges-v2").unlink()
+        (self.rec / ".git/ptt-seeded-task-merges-v3").unlink()
         self.ptt("seed-live")
         self.assertEqual(head, run("git", "-C", self.rec, "rev-parse", "HEAD").stdout)
 
@@ -2317,7 +2353,7 @@ class Record(PttCase):
         write("0001-request.md", requester + "\n" + pins, "", "D")
         write("0002-review.md", reviewer + "\nrecommendation: changes-requested", comments, "I")
         row = check_turn("waiting for decision", "waiting for decision", "user", None)
-        self.assertEqual(row["detail"], dict(review="0002", recommendation="changes-requested",
+        self.assertEqual(row["detail"], dict(request=49, review="0002", recommendation="changes-requested",
                                              required=["C1", "C2"], author="none", disputed=[]))
         self.assertIn("    review 0002, changes-requested, required: C1, C2",
                       self.ptt("status").stdout.splitlines())
@@ -2341,7 +2377,7 @@ class Record(PttCase):
         write("0007-reply.md", requester, "Decision 0006 implemented as approved.", "D")
         write("0008-review.md", reviewer + "\nrecommendation: merge", "No departures.", "I")
         row = check_turn("waiting for decision", "waiting for decision", "user", None)
-        self.assertEqual(row["detail"], dict(review="0008", recommendation="merge",
+        self.assertEqual(row["detail"], dict(request=49, review="0008", recommendation="merge",
                                              required=[], author="none", disputed=[]))
         write("0009-decision.md", f"author: user\nrecorded_by: {integrator}\ndecision: merge", "1 AtE: Merge.", "I")
         check_turn("decided merge, not applied", "decided merge, not applied", integrator, True)
@@ -2392,7 +2428,7 @@ class Record(PttCase):
         message("0003-response.md", response, "Agree with all changes as reviewed.", writer="D")
         self.assertIn("waiting for decision", step())
         row = self.status_row("PR 1", "waiting for decision", "user", None)
-        self.assertEqual(row["detail"], dict(review="0002", recommendation="changes-requested",
+        self.assertEqual(row["detail"], dict(request=1, review="0002", recommendation="changes-requested",
                                              required=["C1"], author="agrees", disputed=[]))
         self.assertIn("review 0002, changes-requested, required: C1, author agrees",
                       self.ptt("status").stdout)
@@ -2414,7 +2450,7 @@ class Record(PttCase):
         message("0009-review.md", f"session: {integrator}\nrecommendation: merge")
         self.assertIn("waiting for decision", step())
         row = self.status_row("PR 1", "waiting for decision", "user", None)
-        self.assertEqual(row["detail"], dict(review="0009", recommendation="merge",
+        self.assertEqual(row["detail"], dict(request=1, review="0009", recommendation="merge",
                                              required=[], author="none", disputed=[]))
         message("0010-response.md", fields + "\nreview: 0009", "Agree.", writer="D", error="unanswered")
 
@@ -2469,7 +2505,7 @@ class Record(PttCase):
                 self.assertEqual(user_rows, [])
             else:
                 row = self.status_row(item, step, "user", None)
-                self.assertEqual(row["detail"], dict(review="0002", recommendation="changes-requested",
+                self.assertEqual(row["detail"], dict(request=number, review="0002", recommendation="changes-requested",
                                                      required=["C2"], author="disputes", disputed=["C2"]))
                 text = self.ptt("status").stdout
                 self.assertIn("review 0002, changes-requested, required: C2, author disputes C2", text)
@@ -2896,16 +2932,16 @@ class Reading(PttCase):
                     "## Recommendation\nC3 (required): Example outside comments.")
         put("0002-review.md", "kind: review\nrecommendation: reject", comments)
         row = self.status_row("PR 1", "waiting for decision", "user", None)
-        self.assertEqual(row["detail"], dict(review="0002", recommendation="reject",
+        self.assertEqual(row["detail"], dict(request=1, review="0002", recommendation="reject",
                                              required=["C1"], author="none", disputed=[]))
         put("0003-review.md", "kind: review\nrecommendation: changes-requested", comments)
         put("0004-response.md", "kind: response\nreview: 0003", "Agree with all changes as reviewed.")
         row = self.status_row("PR 1", "waiting for decision", "user", None)
-        self.assertEqual(row["detail"], dict(review="0003", recommendation="changes-requested",
+        self.assertEqual(row["detail"], dict(request=1, review="0003", recommendation="changes-requested",
                                              required=["C1"], author="unknown", disputed=[]))
         put("0004-response.md", "kind: response\nreview: 0003\nstance: C2", "Private objection.")
         row = self.status_row("PR 1", "waiting for decision", "user", None)
-        self.assertEqual(row["detail"], dict(review="0003", recommendation="changes-requested",
+        self.assertEqual(row["detail"], dict(request=1, review="0003", recommendation="changes-requested",
                                              required=["C1"], author="disputes", disputed=["C2"]))
         for args in (("status",), ("status", "--json")):
             report = self.ptt(*args).stdout
@@ -2919,6 +2955,51 @@ class Reading(PttCase):
         self.assertIn("review_flow: response", conversation)
         self.assertIn("0004-response.md", conversation)
         self.assertIn("Private objection.", conversation)
+
+    def test_request_progress_follows_worker_plan_and_kind(self):
+        designer = self.designer()
+        pins = self.request_pins()
+        for kind in ("track", "design"):
+            self.assertIn("only for worker", self.refused(
+                "mktask", kind + "-plan", "--as", designer, "--kind", kind, "--requests", "1"))
+        for value in ([], ["--requests", "0"], ["--requests", "-1"]):
+            self.assertIn("at least 1", self.refused(
+                "mktask", "worker-plan", "--as", designer, "--kind", "worker", *value))
+        request_number = 0
+        for kind in ("worker", "design", "track"):
+            task = self.task(kind + "-plan", designer, kind=kind, requests=2)
+            holder = self.ptt("take", task).stdout.strip()
+            if kind != "worker":
+                self.assertIn("only for worker", self.refused(
+                    "amend", task, "--as", designer, "--requests", "2", "--text", "plan"))
+            else:
+                self.assertIn("at least 1", self.refused(
+                    "amend", task, "--as", designer, "--requests", "0", "--text", "plan"))
+
+            def check(merged, expected):
+                state = json.loads(self.ptt("status", "--json").stdout)
+                entry, = (t for t in state["tasks"] if t["id"] == task)
+                self.assertEqual(entry["requests_planned"], 2 if kind == "worker" else None)
+                self.assertEqual(entry["requests_merged"], merged)
+                steps = [r["step"] for r in state["rows"] if r["actor"] == holder and
+                         (r["step"].startswith("submit ") or r["step"] == "write the done report")]
+                self.assertEqual(steps, [expected] if expected else [])
+
+            merged = 0
+            check(0, "submit request 1 of 2" if kind == "worker" else None)
+            for outcome in ("closed", "merged", "merged"):
+                request_number += 1
+                request = self.rec / "pr/open" / f"{request_number:06d}-work"
+                request.mkdir(parents=True)
+                (request / "0001-request.md").write_text(
+                    f"---\nkind: request\nsession: {holder}\ntask: {task}\n{pins}\n---\n")
+                self.ptt("record", "-m", "submit", str(request))
+                check(merged, None)
+                self.ptt("pr-settle", outcome, str(request_number), "-m", outcome,
+                         "--merge-commit", "ab123456")
+                merged += outcome == "merged"
+                expected = ("submit request 1 of 2", "submit request 2 of 2", "write the done report")
+                check(merged, expected[merged] if kind == "worker" else None)
 
     def test_status_waits_for_done_after_the_last_merge(self):
         designer = self.designer()
@@ -2946,7 +3027,7 @@ class Reading(PttCase):
         for start, tool, key, command in ((1, "codex", "CODEX_THREAD_ID", "$ptt-inbox"),
                                           (6, "claude", "CLAUDE_CODE_SESSION_ID", "/ptt-inbox")):
             with self.subTest(tool=tool), patch.dict(os.environ, GIT_COMMITTER_DATE=stamp):
-                task = self.task(tool, designer, kind="worker")
+                task = self.task(tool, designer, kind="worker", requests=2)
                 env = dict(self.env(), **{key: tool + "-session"})
                 cli = ("python3", str(self.rec / "bin/ptt"))
                 worker = run(*cli, "take", task, env=env).stdout.strip()
@@ -3489,10 +3570,14 @@ class Reading(PttCase):
             self.assertEqual(snapshot(), before)
             return {h["name"]: h["handover"] for h in state["holders"]}
 
-        self.ptt("handover", designer, session="D")
+        name = next(h["session_name"] for h in json.loads(self.ptt("status", "--json").stdout)["holders"]
+                    if h["name"] == designer)
+        output = self.ptt("handover", designer, session="D").stdout
+        rename = f"/rename {name}-handed"
+        self.assertIn(f"type: {rename}\n", output)
         marker = directory / designer
         marker.write_text(re.sub(r"time=.+", "time=1577934245.125", marker.read_text()))
-        expected = dict(at="2020-01-02T03:04:05.125000Z", session_id="D")
+        expected = dict(at="2020-01-02T03:04:05.125000Z", session_id="D", rename=rename)
         self.assertEqual(status(), {designer: expected, integrator: None})
         self.ptt("handover", integrator, session="I")
         before = snapshot()
@@ -3605,9 +3690,39 @@ class Seed(PttCase):
         self.ptt("seed-live")
         self.assertFalse(pending.exists())
 
+    def test_upgrade_counts_all_legacy_merges_without_changing_the_last_wait(self):
+        designer = self.designer()
+        task = self.task("legacy", designer, kind="worker")
+        directory = self.rec / "tasks/open" / f"{task}-legacy"
+        charter = directory / "charter.md"
+        charter.write_text(charter.read_text().replace("requests: 1\n", ""))
+        holder = self.ptt("take", task).stdout.strip()
+        pins = self.request_pins()
+        for n in (1, 2):
+            request = self.rec / "pr/merged" / f"{n:06d}-old"
+            request.mkdir(parents=True)
+            (request / "0001-request.md").write_text(f"---\n{pins}\ntask: {task}\n---\n")
+            run("git", "-C", self.rec, "add", str(request), str(charter))
+            run("git", "-C", self.rec, "commit", "-qm", f"pr {n:06d}: merged as a1b2c3d")
+        (self.rec / ".git/ptt-seeded-task-merges-v2").write_text("1\n")
+        self.ptt("seed-live")
+        state = json.loads(self.ptt("status", "--json").stdout)
+        row, = (r for r in state["rows"] if r["item"] == "T1 (PR 2 merged as a1b2c3d)")
+        self.assertEqual((row["actor"], row["step"], row["since"]),
+                         (holder, "submit the next request or write the done report", None))
+        legacy, = (t for t in state["tasks"] if t["id"] == task)
+        self.assertEqual((legacy["requests_planned"], legacy["requests_merged"]), (None, 2))
+        head = run("git", "-C", self.rec, "rev-parse", "HEAD").stdout
+        (self.rec / ".git/ptt-seeded-task-merges-v3").unlink()
+        self.ptt("seed-live")
+        self.assertEqual(run("git", "-C", self.rec, "rev-parse", "HEAD").stdout, head)
+        self.ptt("amend", task, "--as", designer, "--requests", "3", "--text", "one more")
+        steps = [r["step"] for r in json.loads(self.ptt("status", "--json").stdout)["rows"]]
+        self.assertIn("submit request 3 of 3", steps)
+
     def test_upgrade_seeds_the_done_report_wait_before_a_task_is_taken(self):
         designer = self.designer()
-        number = self.task("unheld", designer)
+        number = self.task("unheld", designer, kind="worker")
         task = self.rec / "tasks/open" / f"{number}-unheld"
         request = self.rec / "pr/merged/000001-probe"
         request.mkdir(parents=True)

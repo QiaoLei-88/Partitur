@@ -109,6 +109,7 @@ project's development notes.
 | D14 | Findings become design through a request against the design document that cites them | Exercised |
 | D15 | A track or worker session is succeeded through its task's `status.md`. The integrator, which has no charter, keeps a status file for open concerns, unverified doubts, and pending housekeeping, so that they survive the session; its request state needs no handover | Exercised |
 | D16 | Clear at quiet points: when nothing it writes is uncommitted, its open concerns are in its status record, and nothing was agreed only in conversation, a session that has done substantial work since its last clear offers once to be cleared, stating the three checks; the user clears it or not. Quiet points: the integrator after each recorded decision or when nothing waits for review; a track or worker after each decided request and status update; a designer only at a stage boundary, through its handover | Proposed |
+| D21 | Whoever creates a resource releases it before their hold ends, at the level where it was created. A rule may assign a successor, as for the integrator's cleanup of merged requests' worktrees and branches. For any other exception, record the reason and the user's decision with the item. | Proposed |
 
 ## Evidence
 

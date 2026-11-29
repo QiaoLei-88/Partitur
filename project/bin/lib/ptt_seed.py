@@ -196,7 +196,7 @@ def cmd_seed_live(a):
     seed_end_notices()
     seed_recorded_sessions()
     seed_pending_cleanup()
-    marker = git_dir() / "ptt-seeded-task-merges-v2"
+    marker = git_dir() / "ptt-seeded-task-merges-v3"
     if marker.is_file():
         return
     tasks = infos()
@@ -204,16 +204,22 @@ def cmd_seed_live(a):
     for task in tasks:
         headers = merged.get(tid(task["number"]), [])
         pending = pending_done_merge(task, headers) if headers else None
-        if pending is None:
-            continue
-        header, commit = pending
-        directory = header.parent
-        if any(e["kind"] == "merge" and e.get("request_dir") == directory.name
-               for e in events(task["dir"])):
-            continue
-        fields = dict(merge_fields(directory, commit), seeded="yes")
-        add_event(task["dir"], "merge", fields, "",
-                  f"task {tid(task['number'])}: backfill merged request {directory.name[:6]}", activity=False)
+        count = task["requests_merged"]
+        if pending:
+            header, commit = pending
+            directory = header.parent
+            if not any(e["kind"] == "merge" and e.get("request_dir") == directory.name
+                       for e in events(task["dir"])):
+                fields = dict(merge_fields(directory, commit), seeded="yes")
+                add_event(task["dir"], "merge", fields, "",
+                          f"task {tid(task['number'])}: backfill merged request {directory.name[:6]}",
+                          activity=False)
+                count += 1
+        # Older releases only seeded the last pending merge. Preserve its wait
+        # and count earlier requests without scanning the archive on status reads.
+        if count < len(headers):
+            add_event(task["dir"], "merge-count", dict(total=len(headers)), "",
+                      f"task {tid(task['number'])}: backfill historical request count", activity=False)
     write_status_marker(marker, "1\n")
 
 

@@ -52,8 +52,10 @@ name.
 | Installed manifest | `<records>/.partitur-manifest.json`, format 1: delivered entry kinds, SHA-256 hashes, link targets, tool ownership, version label, and release-notes baseline; update and uninstall use it without old Git history. Skipped local changes retain their previous baseline; project-owned seeded files stay. Legacy installs recover a baseline once from the installing commit in the current or recorded source clone. | F10, F12 |
 | Prompt hooks | `.claude/settings.json` (Claude Code), `.codex/hooks.json` (Codex, trusted in Codex first), and the named hook `partitur-inbox` in `.agents/hooks.json` (Antigravity, `PreInvocation`, run from `.agents/`) in the workspace root, each running `ptt inbox --quiet`; other settings and named hooks there are kept | G17 |
 | Session IDs | `PTT_SESSION_ID`, else `CLAUDE_CODE_SESSION_ID`, `CODEX_THREAD_ID`, `CODEX_SESSION_ID`, `ANTIGRAVITY_CONVERSATION_ID`; Codex's hook reads the event's `session_id`; take and resume record the calling tool as `session_tool` | G16 |
+| Request hints | Take and named resume print request hints on standard error. The integrator gets the list and show commands. A task holder gets one line with `pr show N` for each open request they submitted or that names their task, in number order. | C1 |
+| Antigravity session title | On take and resume, the rename line sets the internal conversation title. The pane has its own title. | G21 |
 | Handover markers | `<records>/.git/ptt-handover/<holder name>`: left at a quiet point (`ptt handover`), orders the list of `ptt resume` without a name; removed on the holder’s next records write; missing means no known handover; not committed | G19 |
-| Handed-over conversation titles | In the bound session, `ptt handover NAME` prints `/rename` with the recorded session name's hash replaced by `handed`. The user sets the title before opening a fresh session. Titles may repeat. Only the displayed title changes; the binding and marker keep their usual lifetime. In Antigravity the title is internal to the conversation. | G19 |
+| Handed-over conversation titles | In the bound session, `ptt handover NAME` prints `/rename` with `-handed` appended to the entire recorded session name, including its hash. The user sets the title before opening a fresh session. Only the displayed title changes; the binding and marker keep their usual lifetime. In Antigravity the title is internal to the conversation. | G19 |
 | Records lock | `<records>/.git/ptt.lock.d/`: names its owner (machine, process, start); removed only when the owner is known gone (`ptt unlock`) | F11 |
 | Task activity | `<records>/.git/ptt-task-write/<task directory name>` holds the Unix commit time of the last write in that open directory, including a designer's amendment. Missing means the last task write is unknown. |
 | End journal | `<records>/.git/ptt-ended.json`: the ending commands record recent hold ends, including a later cancellation. A missing journal means recent ends are unknown. An update seeds the last seven local calendar dates from existing records. | G17 |
@@ -94,8 +96,7 @@ conversation title. A holder without a recorded name has a null value.
 For a Claude Code handover, Pult composes `/rename <old session_name>-handed`,
 `/clear` and `/ptt-resume <holder>` from the recorded holder and session
 data. After a new binding, it offers `/rename <new session_name>`.
-The first button appends `-handed` to the entire old name, including its
-suffix. Core’s own handover line replaces that suffix with `handed`.
+Core provides the same first command in `holders[].handover.rename`.
 For a Carry action, use the command text supplied in the status JSON.
 
 ## Review messages
@@ -149,14 +150,14 @@ neither the records nor the session ID identify a tool.
 | `status` | `format`, `nudges`, `status_token_path`, `rows`, `holders`, `ended`, `tasks`, `takeable`, `requests` | The current format is the integer 2. `nudges` is the project-wide boolean setting. The token path is absolute. The remaining fields are arrays of objects, empty when there are no entries. |
 | `rows[]` | `item`, `step`, `actor`, `since`, `seen`, `carry`, `carry_command`, `detail` | Each waiting item has a short label, a next step and an actor (holder name, user, vacant role/task or unknown). User rows precede rows grouped by actor. `since` gives the start time explained below. `seen` is false for an event new to that actor's inbox, true for a known inbox event outside its unread items, and null for a user, unbound actor or step without an inbox event. An unseen row supplies the exact manual `carry` line and a command object. Otherwise both are null. |
 | `rows[].carry_command` | `tool`, `text` | The target tool and the ready-to-paste command, such as `$ptt-inbox` for Codex. With an unknown tool the text is null and the manual line supplies a fallback. |
-| `rows[].detail` | `review`, `recommendation`, `required`, `author`, `disputed` | A request awaiting the user's review decision, explained below. A changes decision then waits on the author until a reply, which waits on the integrator for re-review. |
+| `rows[].detail` | `request`, `review`, `recommendation`, `required`, `author`, `disputed` | The integer request number and review details for a request awaiting the user's review decision, explained below. A changes decision then waits on the author until a reply, which waits on the integrator for re-review. |
 | `rows[].detail` | `holder`, `count` | A cleanup reminder identifies the creator and the number of run records with candidates. All other rows outside these two cases have null detail. |
 | `holders[]` | `name`, `role`, `task`, `kind`, `slug`, `level`, `supervisor`, `session_id`, `session_name`, `tool`, `resume`, `unseen`, `handover` | Each live holder has a name, role and/or task (null where inapplicable), kind, slug, numeric depth and supervisor. Session ID and recorded conversation name can be null. The tool is recorded by take or resume, or inferred from a legacy session ID. The unseen count is an integer. |
-| `holders[].handover` | `at`, `session_id` | Null or the UTC ISO 8601 time ending in `Z` and the session that left the marker. The marker applies while its hold and session binding continue. The holder's next attributed write removes it. Other holders' writes and status reads preserve it. A marker can exist while the session process still runs. |
+| `holders[].handover` | `at`, `session_id`, `rename` | Null without a marker. Otherwise the object holds its UTC ISO 8601 time ending in `Z`, the session that left it, and the ready `/rename <recorded name>-handed` command (null without a recorded name). The marker applies while its hold and session binding continue. The holder's next attributed write removes it. Other holders' writes and status reads preserve it. A marker can exist while the session process still runs. |
 | `holders[].resume[]` | `tool`, `args` | Start a fresh session to continue the holder from the workspace root. Pass the ordered string arguments unchanged to the executable for the given tool. A task offers the tools its charter and amendments permit. The designer and integrator offer all known tools. Claude Code takes `-n`, the session name without its hash, and `/ptt-resume NAME`. Codex takes one argument, `$ptt-resume NAME`. Antigravity takes `-i` and `/ptt-resume NAME`. |
 | `ended[]` | `holder`, `end`, `date`, `session_name`, `ended_session_name`, `seen`, `carry_command` | Ends from today and the preceding six local calendar dates. Each gives the holder, ending (closed, left, freed or cancelled), local date (YYYY-MM-DD), last live name and recorded ended name (both nullable). Seen is true once the last bound session's inbox reports the end, and for the holder's own leave. |
 | `ended[].carry_command` | `tool`, `text` | While unseen, the last bound session's tool and command text as in a waiting row. Null when seen or when no session is recorded. |
-| `tasks[]` | `id`, `slug`, `state`, `holder`, `depends`, `blocked_by` | Unfinished tasks, with canonical ID, slug, state, current holder (nullable), and lists of dependency IDs and blocking IDs. |
+| `tasks[]` | `id`, `slug`, `state`, `holder`, `depends`, `blocked_by`, `requests_planned`, `requests_merged` | Unfinished tasks, with canonical ID, slug, state, current holder (nullable), and lists of dependency IDs and blocking IDs. |
 | `takeable[]` | `take`, `holder`, `start`, `launch` | Argument to take an available role or task, next holder name, human-readable start lines and argument vectors for launchers. |
 | `takeable[].start` | `Claude Code`, `Codex`, `Antigravity` | Map from each permitted tool's display name to its complete command. An offer can have a subset of these keys. |
 | `takeable[].launch[]` | `tool`, `args` | From the workspace root, run the configured executable for the tool with these ordered string arguments unchanged. For example, `{"tool":"codex","args":["$ptt-take 12.1"]}` passes one argument. |
@@ -182,7 +183,8 @@ review decision for presentation by the integrator. For a row with actor
 `PR <number> (T<short task number>)` (for example, `PR 42 (T12.1)`).
 It matches the entire step as `waiting for decision` or
 `waiting for decision on <nonempty text>`. These strings are display
-text. This interim dependency is to be replaced by structured data.
+text. On cores that provide `rows[].detail.request`, readers can use
+that integer to identify the request awaiting the user's review decision.
 
 In Pult `305729f` the in-session handover buttons described above are
 Claude Code only. Core supplies the tool-specific resume command in
@@ -228,17 +230,31 @@ remain readable, including an old notification with an unknown merge commit.
 `install --update` runs the locked `ptt seed-live` operation to backfill
 the last merge still awaiting a done report for each open task, including
 unheld tasks and tasks with an open request. A seeded event has `seeded: yes`; its recording
-date is the update time. The Git directory's `ptt-seeded-task-merges-v2`
-marker records completion even after a held-task-only upgrade. Repeating the operation preserves existing
+date is the update time. A `merge-count` event supplies the historical total when earlier merges lack
+task-local events. It leaves the last merge wait intact. The Git directory's
+`ptt-seeded-task-merges-v3` marker records completion. Repeating the operation preserves existing
 records; a missing completion marker retries the migration.
 
-A held task with a merged request and no open request has one
-`write the done report` row until a done report follows its latest merge.
-The item names the task, request and code merge commit from the last
-task-local merge event. A new merge starts its own recorded wait;
+A new worker charter requires `requests: N` (N >= 1). Use `ptt mktask
+--requests N` to set the plan and `ptt amend --requests N` to revise it.
+Design and track tasks reject this option. Each unfinished task reports its
+effective `requests_planned` (null without a plan) and integer
+`requests_merged`. Only merged requests naming that task count.
+
+A held worker with a plan and no open request sees `submit request k of N`,
+starting at 1 and advancing on each merge. Once the total has been reached,
+the row reads `write the done report`. A worker with a legacy charter and no
+plan sees `submit the next request or write the done report`.
+Design and track tasks receive no request-progress row. After a merge the
+item names the task, request and code merge commit from its task-local event. A new merge starts its own recorded wait;
 a backfilled merge has no known start. Reading the merge notice clears
 Carry. An open request hides the done-report wait. A done event after
 the merge ends it, including after reopening the task.
+
+Before recording a done report, `ptt done` checks the candidates that
+`test-run gc --as NAME` identifies in that holder's runs. It lists each
+outstanding path and exits with an error. Correct an erroneous `builds:`
+declaration on a retained run with its reason in `run.md`.
 
 `rows[].detail` is null unless a row describes a cleanup or review decision.
 Use `ptt status --cleanup` (also with `--json`) for the whole status

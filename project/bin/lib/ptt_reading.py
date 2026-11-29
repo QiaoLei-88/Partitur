@@ -261,6 +261,19 @@ def open_requests():
     return result
 
 
+def worker_request_step(task):
+    if task["kind"] != "worker" or task["done"] or task["leave_request"]:
+        return None
+    merged, planned = task["requests_merged"], task["requests_planned"]
+    if merged and not task.get("pending_merge"):
+        return None  # A done report already settled the latest merge.
+    if planned is None:
+        return "submit the next request or write the done report"
+    if merged < planned:
+        return f"submit request {merged + 1} of {planned}"
+    return "write the done report"
+
+
 def waiting_rows(tasks, requests):
     """Actionable steps. The event key matches the inbox item across directory moves."""
     now = time.time()
@@ -307,11 +320,14 @@ def waiting_rows(tasks, requests):
                       i.get("ready_start"))
         if not holder:
             continue
-        event = i.get("pending_merge")
-        if event and tid(number) not in open_task_requests:
-            request = event["request_dir"]
-            item = f"{tag} (PR {int(event['request'])} merged as {event['merge_commit']})"
-            yield row(item, "write the done report", holder, event["path"], ("pr", request, "0001-request.md"))
+        step = worker_request_step(i)
+        if step and tid(number) not in open_task_requests:
+            event = i.get("pending_merge")
+            if event:
+                item = f"{tag} (PR {int(event['request'])} merged as {event['merge_commit']})"
+                yield row(item, step, holder, event["path"], ("pr", event["request_dir"], "0001-request.md"))
+            else:
+                yield row(tag, step, holder)
         for f in i["amended"]:
             detail = f"amended since your take: {f}; read it with `ptt show {tid(number)}`"
             yield row(f"{tag} amendment {int(f[:4])}", "awaiting adoption", holder, i["dir"] / f,
@@ -384,7 +400,8 @@ def records_status():
     marked = handovers({h["name"]: h["session_id"] for h in holders})
     for h in holders:
         stamp = marked.get(h["name"])
-        h["handover"] = (dict(at=stamp.isoformat().replace("+00:00", "Z"), session_id=h["session_id"])
+        h["handover"] = (dict(at=stamp.isoformat().replace("+00:00", "Z"), session_id=h["session_id"],
+                              rename=handover_rename(h["session_name"]))
                          if stamp else None)
     by_name = {h["name"]: h for h in holders}
     rows = []
@@ -431,6 +448,7 @@ def records_status():
     ended = [entry for _, entry in ended]
     return dict(format=2, nudges=nudges_on(), rows=rows, holders=holders, ended=ended,
                 tasks=[dict(id=tid(i["number"]), slug=i["slug"], state=i["state"],
+                            requests_planned=i["requests_planned"], requests_merged=i["requests_merged"],
                             holder=i["holder"], depends=list(map(tid, i["depends"])),
                             blocked_by=list(map(tid, i.get("blocked_by", [])))) for i in tasks if i["place"] == "open"],
                 takeable=takeable, requests=[dict(number=int(d.name[:6]), title=r["title"],

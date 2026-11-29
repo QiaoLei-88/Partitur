@@ -10,6 +10,10 @@ default when absent). Set it with `ptt mktask --tool` or in this draft;
 after release, change it with `ptt amend --tool`. A restricted task can be
 taken only by a session whose tool is known and matches.
 
+A worker's `requests:` is the planned number of merged requests (at least
+one). Set it with `ptt mktask --requests N` and revise it after release
+with `ptt amend --requests N`. Design and track charters omit the field.
+
 ## Goal
 
 {{WHAT this task must achieve, and why, in two or three sentences}}

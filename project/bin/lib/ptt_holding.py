@@ -54,11 +54,17 @@ def offer_role(role):
     take_lines(role, role_name(role, role_state(role)[1] + 1))
 
 
-def show_session_name(name):
-    """Print this session's name and the line that renames the session, on
-    standard error (standard output stays the holder name)."""
+def show_binding(holder, name, task=None):
+    """Keep binding and request hints on stderr for callers reading the holder name."""
     if name:
         print(f"session name: {name}\n{rename_line(name)}", file=sys.stderr)
+    if task is None:
+        print(f"requests: {REC.name}/bin/pr list; read one with `pr show N`", file=sys.stderr)
+    else:
+        numbers = [int(d.name[:6]) for d, r in open_requests()
+                   if r["task"] == task or r["requester"] == holder]
+        if numbers:
+            print("requests: " + ", ".join(f"pr show {n}" for n in numbers), file=sys.stderr)
 
 
 def unclear(tasks):
@@ -314,10 +320,10 @@ def cmd_handover(a):
     replace_text(handover_dir() / a.name, marker)
     STATUS_CHANGED = True
     if sid and sessions and sessions[-1] == sid:
-        name = session_name_of(directory)
-        if name:
+        command = handover_rename(session_name_of(directory))
+        if command:
             title = "internal conversation title" if calling_tool() == "agy" else "conversation title"
-            print(f"To mark the handover in the {title}, type: /rename {name.rsplit('-', 1)[0]}-handed")
+            print(f"To mark the handover in the {title}, type: {command}")
     print(f"handover left: a fresh session continues {a.name} with `ptt resume {a.name}` "
           f"({skill(f'ptt-resume {a.name}')})")
 
@@ -330,7 +336,8 @@ def cmd_resume(a):
     need(hits, f"{a.name} holds nothing; nothing to continue (`ptt who` lists the holders)")
     _, d, sessions = hits[0]
     sid = session_id()
-    what = f"role {d.name}" if d.parent == ROLES else f"task {tid(TASK_DIR.match(d.name).group(1))}"
+    task = None if d.parent == ROLES else tid(TASK_DIR.match(d.name).group(1))
+    what = f"task {task}" if task else f"role {d.name}"
     if sid and sessions[-1] == sid:
         print(f"this session is already {a.name}")
         named = session_name_of(d)
@@ -339,13 +346,13 @@ def cmd_resume(a):
             add_event(d, "resume", dict(by=a.name, session_id=sid, session_name=named,
                                         **session_tool_field()), "",
                       f"{what}: {a.name} names its session")
-        show_session_name(named)
+        show_binding(a.name, named, task)
         return
     fields = dict(by=a.name, **bind(a.name))
     add_event(d, "resume", fields, "", f"{what}: {a.name} continues in a new session")
     remove_handover(handover_dir() / a.name)
     print(f"this session is {a.name}")
-    show_session_name(fields.get("session_name"))
+    show_binding(a.name, fields.get("session_name"), task)
     bind_note(a.name)
     if sid:
         note(f"the session that was {a.name} before must no longer be used: its writes are "
@@ -361,7 +368,7 @@ def cmd_take(a):
         fields = dict(by=name, generation=gen + 1, **bind(name))
         add_event(ROLES / a.what, "take", fields, "", f"role {a.what}: taken by {name}")
         print(name)
-        show_session_name(fields.get("session_name"))
+        show_binding(name, fields.get("session_name"))
         bind_note(name)
         return
     i = get(a.what)
@@ -384,7 +391,7 @@ def cmd_take(a):
     add_event(i["dir"], "take", fields, "", f"task {tid(i['number'])}: taken by {name}",
               also=extra)
     print(name)
-    show_session_name(fields.get("session_name"))
+    show_binding(name, fields.get("session_name"), tid(i["number"]))
     bind_note(name)
     if i["number"] == ROOT:
         unfilled = [f for f in ("charter.md", "status.md")

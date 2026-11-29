@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+- Review decisions in status JSON now include the integer request number
+  in `rows[].detail.request`.
+
+- Handover appends `-handed` to the full recorded session name. Panels can
+  use the same command from `holders[].handover.rename` in status JSON.
+
+- New worker charters require `mktask --requests N`. Status uses the planned
+  and merged counts to prompt the next request or the done report.
+
+- Take and named resume show the integrator how to list requests and give
+  task holders the show commands for their open requests.
+
+- Settle cleanup candidates from your own runs before reporting done.
+  The command lists the outstanding paths. Correct misdeclared builds in the run record.
+
+- Antigravity now identifies the internal conversation title in the rename
+  instruction printed by take and resume.
+
 - Panel authors can use the existing sections in [parameters.md](parameters.md)
   to locate a project's records, match session names and read its status,
   including during a records write.

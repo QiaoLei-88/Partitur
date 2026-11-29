@@ -528,26 +528,39 @@ class RunGc(unittest.TestCase):
         self.assertIn(open_run.name, out)
         self.assertNotIn(free.name, out)
 
-    def test_done_records_report_without_repeating_cleanup_inventory(self):
+    def test_done_requires_settling_the_holders_own_gc_candidates(self):
         owner = "worker-T0001"
         task = self.task("open", "reminder", ["release", "take"])
-        cited = self.cited_run(files=["build/a"], by=owner)
+        cited = self.cited_run(files=["evidence/log"], builds="evidence", by=owner)
         head = self.branch_commit("working")
         self.request("open", "000002", "working", head)
         kept = self.make_run("open-run", owner, "working", head)
+        other = self.make_run("other-run", "someone", "feat", self.base)
         self.records_commit()
 
         inventory = self.gc("--as", owner).stdout
-        self.assertIn(f"rm -rf -- {cited / 'build'}", self.commands(inventory))
+        self.assertEqual(self.commands(inventory), [f"rm -rf -- {cited / 'evidence'}"])
         self.assertIn("nothing (head open)", inventory)
-        result = run("python3", str(self.records / "bin/ptt"), "done", "1", "--as", owner)
+        command = (str(self.records / "bin/ptt"), "done", "1", "--as", owner)
+        refused = run(*command, check=False)
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn(str(cited / "evidence"), refused.stderr.splitlines())
+        self.assertNotIn(kept.name, refused.stderr)
+        self.assertNotIn(other.name, refused.stderr)
+        self.assertFalse(list(task.glob("*-done.md")))
+
+        record = cited / "run.md"
+        record.write_text(record.read_text().replace("builds: evidence", "builds: []")
+                          + "\nCorrection: evidence/log is cited and retained.\n")
+        self.assertEqual(self.commands(self.gc("--as", owner).stdout), [])
+        result = run(*command)
         self.assertTrue(result.stdout.startswith("reported;"))
         self.assertEqual(len(result.stdout.splitlines()), 1, result.stdout)
         for detail in (cited.name, kept.name, "commands", "ask before removing"):
             self.assertNotIn(detail, result.stdout + result.stderr)
         self.assertIn("event: done", git(self.records, "show",
                                          f"HEAD:{task.relative_to(self.records)}/0003-done.md"))
-        self.assertTrue((cited / "build/a").is_file())
+        self.assertTrue((cited / "evidence/log").is_file())
 
     def test_done_without_owned_runs_prints_no_list(self):
         self.task("open", "reminder", ["release", "take"])
@@ -599,7 +612,7 @@ class RunGc(unittest.TestCase):
         state = with_cleanup
         details = {row["item"]: row["detail"] for row in state["rows"]}
         self.assertEqual(details[f"{owner} has 1 run record to clean up"], {"holder": owner, "count": 1})
-        self.assertEqual(details["PR 2"], {"review": "0002", "recommendation": "merge",
+        self.assertEqual(details["PR 2"], {"request": 2, "review": "0002", "recommendation": "merge",
                                            "required": [], "author": "none", "disputed": []})
 
     def test_status_json_matches_documented_fields(self):
@@ -1087,6 +1100,13 @@ class InstalledTools(InstallProjectCase):
         self.assertEqual(git(ws, "branch", "--show-current"), "master")
         rules = (ws / "PROJECT-RULES.md").read_text()
         self.assertIn("Demo Project Instructions", rules)
+        release_rule = re.search(r"(?m)^\| D21 \| (.+?) \| Proposed \|$",
+                                 (HERE / "rules.md").read_text())
+        self.assertIsNotNone(release_rule)
+        self.assertNotIn("D21", rules)
+        for name in ("ptt-done", "ptt-leave"):
+            skill_text = (ws / "skills" / name / "SKILL.md").read_text()
+            self.assertIn(release_rule[1], " ".join(skill_text.split()), name)
         self.assertNotIn("{{", rules)
         self.assertEqual((ws / "pr" / "repos").read_text().splitlines()[-1], "code code master")
         readme = (ws / "pr" / "README.md").read_text()
