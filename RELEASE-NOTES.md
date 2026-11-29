@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Take and named resume show the integrator how to list requests and give
+  task holders the show commands for their open requests.
+
 - Settle cleanup candidates from your own runs before reporting done.
   The command lists the outstanding paths. Correct misdeclared builds in the run record.
 

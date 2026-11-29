@@ -972,6 +972,36 @@ class Ptt(PttCase):
 class Holding(PttCase):
     """Taking, resuming, handing over and leaving tasks and roles."""
 
+    def test_integrator_gets_the_request_list_on_take_and_resume(self):
+        hint = "requests: workspace/bin/pr list; read one with `pr show N`"
+        taken = self.ptt("take", "integrator", session="A")
+        holder = taken.stdout.strip()
+        for result in (taken, self.ptt("resume", holder, session="B"),
+                       self.ptt("resume", holder, session="B")):
+            self.assertIn(hint, result.stderr.splitlines())
+
+    def test_holder_gets_one_line_for_its_open_requests(self):
+        designer = self.designer()
+        task = self.task("work", designer)
+        pins = self.request_pins()
+        for n, scope in ((1, task), (2, "none"), (3, task), (4, task)):
+            directory = self.rec / "pr/open" / f"{n:06d}-work"
+            directory.mkdir(parents=True)
+            (directory / "0001-request.md").write_text(
+                f"---\nkind: request\ntask: {scope}\nsession: earlier\n{pins}\n---\n")
+            self.ptt("record", "-m", "submit", str(directory))
+        self.ptt("pr-settle", "closed", "4", "-m", "withdrawn")
+        taken = self.ptt("take", task, session="A")
+        resumed = self.ptt("resume", taken.stdout.strip(), session="B")
+        for result in (taken, resumed):
+            self.assertEqual([s for s in result.stderr.splitlines() if s.startswith("requests:")],
+                             ["requests: pr show 1, pr show 3"])
+
+    def test_holder_without_an_open_request_gets_no_request_hint(self):
+        taken = self.ptt("take", "designer", session="A")
+        for result in (taken, self.ptt("resume", taken.stdout.strip(), session="B")):
+            self.assertNotIn("requests:", result.stderr)
+
     def test_role_conflicts_refused_and_generations(self):
         self.assertEqual(self.designer(), "designer-g1")
         self.assertIn("held by designer-g1", self.refused("take", "designer"))
