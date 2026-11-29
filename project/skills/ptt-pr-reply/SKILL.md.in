@@ -61,6 +61,8 @@ file, review timing); a reply pins the new head and returns the request to
    status --porcelain` empty, `git diff --check <main> HEAD` clean), history
    atomic, and `git merge-base --is-ancestor <main> HEAD` succeeds; `<main>`
    is the request's repository's main branch in `<records>/pr/repos`.
+   When a reply pins a head, recording it checks every non-merge commit in
+   its effective `base..head` for a body. Give its intent and effect there.
    Before rewriting history, tag the old head `recovery/<reason>/<branch
    with / as ->` (`-2`, `-3` if taken), for `ptt-pr-cleanup` to remove
    later; after a rewrite give the new `base` if it changed, the old-to-new

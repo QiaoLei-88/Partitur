@@ -104,11 +104,18 @@ For a Carry action, use the command text supplied in the status JSON.
 `ptt record` checks the commit messages in `base..head` of the request's
 `repo` on a new request and on each reply that pins a head. A reply may
 set a new base or inherit the most recent base from the request or a reply.
+Each non-merge commit needs a body with at least one non-blank line. Git
+treats the first paragraph as the subject. The body (`%b`) starts after
+the blank line separating it from the subject. The check lists the short
+SHA of every commit missing a body.
+Reviewers assess whether the body explains the change's intent and effect.
 In each message the first line may contain up to 72 Unicode code points
 and each following line up to 100. A tab, a wide character and a combining
 mark each count as one. The limits include trailing spaces, URLs and
 trailers. Each overlong line is reported by short SHA, line number
 (starting at 1), width and limit before anything is recorded.
+Git chooses each abbreviation for the range and the listed commits in
+the code repository. If Git cannot resolve an object, its full SHA is shown.
 
 A review goes directly to the user in the integrator's session. The
 integrator quotes the user's decision, including the review and either all

@@ -39,6 +39,8 @@ changes. If submitting needs more than the draft, stop and ask.
 1. In the worktree (`git -C <worktree>`): the branch is committed and clean (`git status
    --porcelain` empty, `git diff --check <main> HEAD` clean) and its history
    atomic (rules file; `git log -p <main>..HEAD`).
+   Give each non-merge commit a body explaining the change's intent and
+   effect. Recording the request lists and refuses commits missing a body.
    Before submitting, observe each acceptance criterion the request
    claims as its outcome (what the user does and what then happens), in a
    run record that states per item what was observed and how. A machine
@@ -98,7 +100,7 @@ What and why; the authorization it was made under (for example "AtE,
 assumptions.
 
 ## Commits
-`git log --oneline <base>..<head>`.
+List the subjects and bodies from `git log --format='%h %B' <base>..<head>`.
 
 ## Verification
 Commands, environment, inputs, exit status, passed/failed/skipped counts;
