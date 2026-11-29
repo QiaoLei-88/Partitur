@@ -171,7 +171,7 @@ class PttCase(unittest.TestCase):
         run("git", "-C", code, "commit", "--allow-empty", "-qm", "base")
         base = run("git", "-C", code, "rev-parse", "HEAD").stdout.strip()
         run("git", "-C", code, "checkout", "-qb", "topic")
-        run("git", "-C", code, "commit", "--allow-empty", "-qm", "topic")
+        run("git", "-C", code, "commit", "--allow-empty", "-qm", "topic", "-m", "Give the request a change.")
         head = run("git", "-C", code, "rev-parse", "HEAD").stdout.strip()
         table = self.rec / "pr/repos"
         table.parent.mkdir(exist_ok=True)
@@ -2173,7 +2173,7 @@ class Requests(PttCase):
         run("git", "-C", str(code), "config", "user.email", "test@example.org")
         run("git", "-C", str(code), "commit", "--allow-empty", "-qm", "base")
         run("git", "-C", str(code), "checkout", "-qb", "feature")
-        run("git", "-C", str(code), "commit", "--allow-empty", "-qm", "feature")
+        run("git", "-C", str(code), "commit", "--allow-empty", "-qm", "feature", "-m", "Exercise the merge.")
         run("git", "-C", str(code), "checkout", "-q", "main")
         run("git", "-C", str(code), "merge", "--no-ff", "feature", "-m", "Merge feature (pr 000001)")
         merge = run("git", "-C", str(code), "rev-parse", "HEAD").stdout.strip()
@@ -2285,6 +2285,7 @@ class Record(PttCase):
         body = "x" * 99 + " "
         good = commit(f"{subject}\n\n{body}\n")
         bad_subject = commit(subject + "x")
+        blank_body = commit("blank body\n\n \t\n")
         bad_body = commit(f"subject\n\n{body}x\n{body}xx")
         def short(sha):
             return run("git", "-C", code, "rev-parse", "--short", sha).stdout.strip()
@@ -2296,6 +2297,8 @@ class Record(PttCase):
             self.assertIn(f"{short(bad_subject)} line 1: 73 characters (limit 72)", error)
             self.assertIn(f"{short(bad_body)} line 3: 101 characters (limit 100)", error)
             self.assertIn(f"{short(bad_body)} line 4: 102 characters (limit 100)", error)
+            missing = error.split("missing commit message body: ")[1].strip().split(", ")
+            self.assertCountEqual(missing, [short(bad_subject), short(blank_body)])
             self.assertEqual(run("git", "-C", self.rec, "rev-parse", "HEAD").stdout, before)
 
         def decision(number):
@@ -2314,10 +2317,60 @@ class Record(PttCase):
         self.ptt(*write("0003-reply.md", f"head: {good}"))
         decision(4)
         # A rebase puts the long messages on the base side of the range.
-        tip = commit("rebased topic")
+        tip = commit("rebased topic\n\nExercise the new base.")
         self.ptt(*write("0005-reply.md", f"base: {bad_body}\nhead: {tip}"))
         decision(6)
         self.ptt(*write("0007-reply.md", f"head: {tip}"))
+
+    def test_reword_to_record_request_and_reply(self):
+        integrator = self.ptt("take", "integrator", session="I").stdout.strip()
+        self.request_pins()
+        code = self.root / "code"
+        directory = self.rec / "pr/open/000001-bodies"
+        directory.mkdir(parents=True)
+
+        def git(*args):
+            return run("git", "-C", code, *args).stdout.strip()
+
+        def record_head(name, fields):
+            head = git("rev-parse", "HEAD")
+            path = directory / name
+            path.write_text(f"---\nkind: {name[5:-3]}\n{fields}head: {head}\n---\n")
+            return ("record", "-m", name, str(path))
+
+        def check_missing(name, fields):
+            before = run("git", "-C", self.rec, "rev-parse", "HEAD").stdout
+            error = self.refused(*record_head(name, fields))
+            self.assertIn(f"missing commit message body: {git('rev-parse', '--short', 'HEAD')}", error)
+            self.assertEqual(run("git", "-C", self.rec, "rev-parse", "HEAD").stdout, before)
+
+        request = "0001-request.md"
+        fields = f"repo: code\nbase: {git('rev-parse', 'master')}\n"
+        git("commit", "--allow-empty", "-qm", "First change")
+        check_missing(request, fields)
+        git("commit", "--amend", "--allow-empty", "-qm", "First change", "-m", "Explain the request.")
+        self.ptt(*record_head(request, fields))
+
+        decision = directory / "0002-decision.md"
+        decision.write_text(f"---\nkind: decision\nauthor: user\nrecorded_by: {integrator}\n"
+                            "decision: changes-requested\n---\n")
+        self.ptt("record", "-m", "request changes", str(decision), session="I")
+        reply = "0003-reply.md"
+        git("checkout", "-qb", "revision")
+        git("commit", "--allow-empty", "--cleanup=verbatim", "-qm", "Revision\n\n \t\n")
+        check_missing(reply, "")
+        git("commit", "--amend", "--allow-empty", "-qm", "Revision\nExplain the reply.")
+        check_missing(reply, "")
+        git("commit", "--amend", "--allow-empty", "-qm", "Revision", "-m", "Explain the reply.")
+        git("checkout", "-q", "topic")
+        git("merge", "--no-ff", "revision", "-m", "m" * 73)
+        error = self.refused(*record_head(reply, ""))
+        self.assertIn(f"{git('rev-parse', '--short', 'HEAD')} line 1: 73 characters", error)
+        self.assertNotIn("missing commit message body", error)
+        git("commit", "--amend", "--allow-empty", "-qm", "Merge revision")
+        self.ptt(*record_head(reply, ""))
+        recorded = run("git", "-C", self.rec, "show", f"HEAD:pr/open/{directory.name}/{reply}").stdout
+        self.assertIn(f"head: {git('rev-parse', 'HEAD')}\n", recorded)
 
     def test_direct_decision_after_review(self):
         author = self.ptt("take", "designer", session="D").stdout.strip()

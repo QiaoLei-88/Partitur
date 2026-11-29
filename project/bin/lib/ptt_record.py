@@ -55,7 +55,7 @@ def cmd_record(a):
 NOTE_HEADER = "---\nto: designer\n---"
 
 
-def check_commit_widths(name, repo, base, head):
+def check_commit_messages(name, repo, base, head):
     for field, value in (("base", base), ("head", head)):
         need(re.fullmatch(r"(?:[a-fA-F0-9]{40}|[a-fA-F0-9]{64})", value),
              f"{name}: {field} must name a full commit SHA")
@@ -64,25 +64,34 @@ def check_commit_widths(name, repo, base, head):
     commits = f"{base}^{{commit}}..{head}^{{commit}}"
     result = subprocess.run(
         ["git", "-C", str(REC.parent / checkout), "log", "--no-patch", "--no-show-signature",
-         "--encoding=UTF-8", "-z", "--format=%h%x0a%B", commits, "--"], capture_output=True)
+         "--encoding=UTF-8", "-z", "--format=%h %P%x0a%B%x00%b", commits, "--"], capture_output=True)
     if result.returncode:
         die(f"{name}: cannot check commits in {repo}: {result.stderr.decode(errors='replace').strip()}")
     try:
         log = result.stdout.decode("utf-8")
     except UnicodeDecodeError:
         die(f"{name}: a commit message in {repo} cannot be read as UTF-8")
-    errors = []
-    for entry in log.split("\0"):
-        if not entry:
-            continue
-        sha, _, message = entry.partition("\n")
-        for number, line in enumerate(message.split("\n"), 1):
+    missing_bodies = []
+    wide_lines = []
+    fields = iter(log.split("\0"))
+    for entry, body in zip(fields, fields):
+        header, _, message = entry.partition("\n")
+        sha, *parents = header.split()
+        lines = message.split("\n")
+        if len(parents) < 2 and not body.strip():
+            missing_bodies.append(sha)
+        for number, line in enumerate(lines, 1):
             limit = 72 if number == 1 else 100
             if len(line) > limit:
-                errors.append(f"{sha} line {number}: {len(line)} characters (limit {limit})")
+                wide_lines.append(f"{sha} line {number}: {len(line)} characters (limit {limit})")
+    errors = []
+    if wide_lines:
+        errors.append(f"commit message too wide in {base[:7]}..{head[:7]} "
+                      "(subject limit 72, body limit 100)\n" + "\n".join(wide_lines))
+    if missing_bodies:
+        errors.append("missing commit message body: " + ", ".join(missing_bodies))
     if errors:
-        die(f"{name}: commit message too wide in {base[:7]}..{head[:7]} "
-            "(subject limit 72, body limit 100)\n" + "\n".join(errors))
+        die(f"{name}: " + "\n".join(errors))
 
 
 def check_review_messages(directory, changes):
@@ -117,7 +126,7 @@ def check_review_messages(directory, changes):
                     if earlier.endswith("-reply.md") and "base" in (reply := read(earlier)[0]):
                         base = reply["base"]
                         break
-            check_commit_widths(name, request.get("repo", ""), base, fields.get("head", ""))
+            check_commit_messages(name, request.get("repo", ""), base, fields.get("head", ""))
         if not marked:
             need("response" not in (kind, fields.get("kind")),
                  f"{name}: reviews go directly to the user's decision; no response is recorded")
