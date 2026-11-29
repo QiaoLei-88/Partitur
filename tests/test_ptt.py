@@ -271,7 +271,7 @@ class Ptt(PttCase):
         (req / "0001-request.md").write_text(
             f"---\nkind: request\nsession: {worker}\ntask: {number}\n{pins}\n---\n")
         self.ptt("record", "--as", worker, "-m", "request", str(req), session="W")
-        measured(["pr-move", "1", "merged", "--as", integrator, "-m", "pr 000001: merged as cafe1234"],
+        measured(["pr-settle", "merged", "1", "--as", integrator, "-m", "pr 000001: merged as cafe1234"],
                  "I", ["status", "ls-files"])
         self.ptt("done", number, "--as", worker, session="W")
         measured(["close", number, "--as", designer], "D", ["status", "ls-files"])
@@ -610,7 +610,7 @@ class Ptt(PttCase):
         request.write_text(f"---\n{pins}\n---\n")
         observe("record", "-m", "submit", str(request), "--as", d)
         observe("resume", changes_token=False)  # the preceding write already removed the handover
-        observe("pr-move", "1", "closed", "-m", "withdraw")
+        observe("pr-settle", "closed", "1", "-m", "withdraw")
         observe("nudges", "off")
         (self.rec / ".git/ptt.lock.d").mkdir()
         observe("unlock", "--force", changes_token=False)
@@ -726,7 +726,7 @@ class Ptt(PttCase):
         self.assertEqual(self.ptt("who").stdout.splitlines()[0], "nudges      on")
         # a done report, to the supervisor; a request moved, to its requester
         self.assertEqual(nudged(self.ptt("done", n, "--as", w, session=sw)), [d])
-        self.assertEqual(nudged(self.ptt("pr-move", "1", "merged", "-m", "pr 000001: merged as abcd", session=si)), [w])
+        self.assertEqual(nudged(self.ptt("pr-settle", "merged", "1", "-m", "pr 000001: merged as abcd", session=si)), [w])
         # a close, to the former holder
         self.assertEqual(nudged(self.ptt("close", n, "--as", d, session=sd)), [w])
         # a holder without a recorded session name gets a manual fallback
@@ -1989,19 +1989,40 @@ class Tasks(PttCase):
 class Requests(PttCase):
     """Settling requests and recording the outcome for the task."""
 
-    def test_record_and_pr_move_accept_as(self):
+    def test_record_and_pr_settle_accept_as(self):
         req = self.rec / "pr" / "open" / "000001-x"
         req.mkdir(parents=True)
         pins = self.request_pins()
         (req / "0001-request.md").write_text(f"---\n{pins}\n---\n")
         self.ptt("record", "-m", "pr 000001: submit", "--as", "track-T0001", str(req))
         run("git", "-C", str(self.rec), "config", "diff.renames", "false")
-        moved = self.ptt("pr-move", "1", "merged", "--merge-commit", "d00d123", "-m", "pr 000001: merged", "--as", "integrator-1")
+        moved = self.ptt("pr-settle", "merged", "1", "--merge-commit", "d00d123", "-m", "pr 000001: merged", "--as", "integrator-1")
         self.assertRegex(moved.stderr, r"recorded [0-9a-f]+: R100 "
                          r"pr/open/000001-x/0001-request.md -> pr/merged/000001-x/0001-request.md\n")
         log = run("git", "-C", str(self.rec), "log", "--format=%s").stdout
         self.assertIn("pr 000001: submit (by track-T0001)", log)
         self.assertIn("pr 000001: merged (by integrator-1)", log)
+
+    def test_deprecated_pr_move_keeps_its_syntax_and_stays_out_of_help(self):
+        help_text = self.ptt("--help").stdout
+        self.assertIn("pr-settle", help_text)
+        self.assertNotIn("pr-move", help_text)
+        pins = self.request_pins()
+        for number, outcome in ((1, "merged"), (2, "closed")):
+            name = f"{number:06d}-compat"
+            request = self.rec / "pr/open" / name
+            request.mkdir(parents=True)
+            (request / "0001-request.md").write_text(f"---\n{pins}\n---\n")
+            self.ptt("record", "-m", "submit", str(request))
+            args = ("pr-move", str(number), outcome, "-m", "settle", "--as", "integrator-1")
+            extra = ("--merge-commit", "abc1234") if outcome == "merged" else ()
+            result = self.ptt(*args, *extra)
+            self.assertEqual(result.stdout, f"request {number:06d} moved to pr/{outcome}\n")
+            self.assertNotIn("deprecated", result.stderr.lower())
+            self.assertTrue((self.rec / "pr" / outcome / name / "0001-request.md").is_file())
+            self.assertFalse(request.exists())
+            self.assertEqual(run("git", "-C", self.rec, "log", "-1", "--format=%s").stdout,
+                             "settle (by integrator-1)\n")
 
     def test_task_merge_event_and_legacy_backfill(self):
         designer = self.designer()
@@ -2038,7 +2059,7 @@ class Requests(PttCase):
         hook = self.rec / ".git/hooks/pre-commit"
         hook.write_text("#!/bin/sh\nexit 1\n")
         hook.chmod(0o755)
-        args = ("pr-move", "2", "merged", "-m", "pr 000002: merged as deadbeef")
+        args = ("pr-settle", "merged", "2", "-m", "pr 000002: merged as deadbeef")
         self.assertIn("commit failed", self.refused(*args))
         self.assertTrue(second.exists())
         self.assertFalse((merged / second.name).exists())
@@ -2090,7 +2111,7 @@ class Requests(PttCase):
                 # Clear review/request notices; this check is specifically about the move.
                 self.ptt("inbox", d, session=sd)
                 self.ptt("inbox", sub, session=ss)
-                moved = self.ptt("pr-move", str(number), place, "-m", "move", session=si)
+                moved = self.ptt("pr-settle", place, str(number), "-m", "move", session=si)
                 notice = f"{task}: request {number:06d} merged as {'a' * 40}"
                 for holder, sid in ((d, sd), (sub, ss)):
                     out = self.ptt("inbox", holder, session=sid).stdout
@@ -2130,7 +2151,7 @@ class Requests(PttCase):
                 f"---\nkind: request\nsession: {w}\ntask: {n}\nrepo: code\nbase: {base}\nhead: {head}\n---\n")
             self.ptt("record", "-m", "request", str(self.rec / "pr"))
             self.ptt("inbox", d, session="D")
-            args = ("pr-move", str(number), "merged", "-m", "move")
+            args = ("pr-settle", "merged", str(number), "-m", "move")
             before = run("git", "-C", self.rec, "rev-parse", "HEAD").stdout
             for extra in ((), ("--merge-commit", "unknown")):
                 self.assertIn("a merge commit SHA is required", self.refused(*args, *extra))
@@ -2499,7 +2520,7 @@ class Record(PttCase):
         (req / "0001-request.md").write_text(f"---\n{pins}\n---\n")
         self.ptt("record", "-m", "submit", str(req))
         merged = self.rec / "pr" / "merged" / "000001-x"
-        self.assertIn("moved to pr/merged", self.ptt("pr-move", "1", "merged", "-m", "pr 000001: merged as abcd").stdout)
+        self.assertIn("moved to pr/merged", self.ptt("pr-settle", "merged", "1", "-m", "pr 000001: merged as abcd").stdout)
         self.assertTrue((merged / "0001-request.md").exists())
         self.assertEqual(run("git", "-C", str(self.rec), "status", "--porcelain").stdout, "")
         req.mkdir()
@@ -2650,7 +2671,7 @@ class Record(PttCase):
         check(stamp)
         self.assertIn("nothing to record", self.ptt("record", "-m", "retry", str(review)).stdout)
 
-        self.ptt("pr-move", "1", "merged", "-m", "pr 000001: merged as abcd")
+        self.ptt("pr-settle", "merged", "1", "-m", "pr 000001: merged as abcd")
         merged = self.rec / "pr/merged" / directory.name
         self.assertEqual((merged / request.name).read_bytes(), original)
         cleanup = merged / "0003-cleanup.md"
@@ -2676,7 +2697,7 @@ class Reading(PttCase):
         (req / "0001-request.md").write_text(
             f"---\nkind: request\nsession: {worker}\ntask: {number}\n{pins}\n---\n")
         self.ptt("record", "--as", worker, "-m", "request", str(req), session="W")
-        self.ptt("pr-move", "1", "merged", "--as", integrator,
+        self.ptt("pr-settle", "merged", "1", "--as", integrator,
                  "-m", "pr 000001: merged as cafe1234", session="I")
         receipt = self.rec / ".git/ptt-inbox" / worker
         receipt.parent.mkdir(exist_ok=True)
@@ -2891,7 +2912,7 @@ class Reading(PttCase):
             for private in ("Private comment.", "Another comment.", "Private objection.", "C3"):
                 self.assertNotIn(private, report)
 
-        self.ptt("pr-move", "1", "closed", "-m", "close imported request")
+        self.ptt("pr-settle", "closed", "1", "-m", "close imported request")
         listing = run(str(self.rec / "bin/pr"), "list", "all").stdout
         self.assertRegex(listing, r"(?m)^000001\s+closed\s")
         conversation = run(str(self.rec / "bin/pr"), "show", "1").stdout
@@ -2930,9 +2951,9 @@ class Reading(PttCase):
                 cli = ("python3", str(self.rec / "bin/ptt"))
                 worker = run(*cli, "take", task, env=env).stdout.strip()
                 request(start, task, worker)
-                self.ptt("pr-move", str(start), "closed", "-m", "withdrawn")
+                self.ptt("pr-settle", "closed", str(start), "-m", "withdrawn")
                 request(start + 1, "none", worker)
-                self.ptt("pr-move", str(start + 1), "merged", "--merge-commit", "abcd0001", "-m", "taskless")
+                self.ptt("pr-settle", "merged", str(start + 1), "--merge-commit", "abcd0001", "-m", "taskless")
                 no_wait()
 
                 # The smaller request number merges last. All commit times tie.
@@ -2941,7 +2962,7 @@ class Reading(PttCase):
                 request(last + 1, task, worker)
                 if tool == "codex":
                     run(*cli, "inbox", env=env)  # this reader saw the open request
-                self.ptt("pr-move", str(last + 1), "merged", "--merge-commit", "abcd0002", "-m", "earlier merge")
+                self.ptt("pr-settle", "merged", str(last + 1), "--merge-commit", "abcd0002", "-m", "earlier merge")
                 no_wait()
                 commit = "abc1234"
                 decision = directory / "0002-decision.md"
@@ -2950,7 +2971,7 @@ class Reading(PttCase):
                                     + "---\n")
                 self.ptt("record", "-m", "decide", str(decision), session="I")
                 subject = f"pr {last:06d}: merged as {commit}" if tool == "codex" else "move"
-                self.ptt("pr-move", str(last), "merged", "-m", subject)
+                self.ptt("pr-settle", "merged", str(last), "-m", subject)
                 item = f"T{int(task[1:])} (PR {last} merged as {commit})"
                 before = markers()
                 row = self.status_row(item, "write the done report", worker, False)
@@ -2971,7 +2992,7 @@ class Reading(PttCase):
                 no_wait()  # the recorded done still follows that merge
                 request(last + 2, task, worker)
                 run(*cli, "inbox", env=env)
-                self.ptt("pr-move", str(last + 2), "merged", "--merge-commit", "abcd0003", "-m", "imported merge")
+                self.ptt("pr-settle", "merged", str(last + 2), "--merge-commit", "abcd0003", "-m", "imported merge")
                 self.status_row(f"T{int(task[1:])} (PR {last + 2} merged as abcd0003)",
                                 "write the done report", worker, False)
                 self.ptt("free", task, "--as", designer, "--force", "--reason", "end the hold")
@@ -3426,7 +3447,7 @@ class Reading(PttCase):
         self.assertIn(f"ptt inbox for {w}", quiet)
         self.assertIn("request 000001: new decision 0003", quiet)
         self.assertEqual(self.ptt("inbox", "--quiet", session="W").stdout, "")
-        self.ptt("pr-move", "1", "merged", "-m", "pr 000001: merged as abcd", session="I")
+        self.ptt("pr-settle", "merged", "1", "-m", "pr 000001: merged as abcd", session="I")
         self.assertIn("request 000001: now merged", self.ptt("inbox", w).stdout)
 
     def test_inbox_tells_the_last_session_its_hold_ended(self):
@@ -3562,7 +3583,7 @@ class Seed(PttCase):
         directory.mkdir(parents=True)
         (directory / "0001-request.md").write_text(f"---\n{pins}\n---\n")
         self.ptt("record", "-m", "submit", str(directory))
-        self.ptt("pr-move", "1", "closed", "-m", "withdrawn")
+        self.ptt("pr-settle", "closed", "1", "-m", "withdrawn")
         pending = self.rec / ".git/ptt-pending-cleanup/000001"
         self.assertEqual(pending.read_text(), "closed/000001-probe\n")
         def listing():

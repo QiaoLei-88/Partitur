@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Use `ptt pr-settle merged|closed N`. The deprecated `ptt pr-move N merged|closed`
+  remains available for at least one full release cycle from the first published notice.
+
 - Request skills use a project's `tests/select` for path-based checks
   when the project provides one. Partitur contributors can run it after staging.
 

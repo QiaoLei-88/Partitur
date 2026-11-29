@@ -4,7 +4,7 @@ import os
 import re
 
 
-def cmd_pr_move(a):
+def cmd_pr_settle(a):
     number = a.request.lower().removeprefix("pr-").zfill(6)
     hits = sorted((REC / "pr" / "open").glob(f"{number}-*"))
     need(hits, f"request {number} is not in pr/open")
