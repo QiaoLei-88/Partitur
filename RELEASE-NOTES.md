@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Antigravity now identifies the internal conversation title in the rename
+  instruction printed by take and resume.
+
 - Panel authors can use the existing sections in [parameters.md](parameters.md)
   to locate a project's records, match session names and read its status,
   including during a records write.

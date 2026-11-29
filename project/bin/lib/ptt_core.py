@@ -1071,9 +1071,12 @@ def rename_line(name):
     codex = f"to show it, type: /rename {name}"
     if calling_tool() == "claude":
         return claude[0].upper() + claude[1:]
-    if calling_tool() in ("codex", "agy"):
+    agy = f"to set the internal conversation title (not the pane title), type: /rename {name}"
+    if calling_tool() == "codex":
         return codex
-    return f"In Claude Code, {claude}; in Codex or Antigravity, {codex}"
+    if calling_tool() == "agy":
+        return agy
+    return f"In Claude Code, {claude}; in Codex, {codex}; in Antigravity, {agy}"
 
 
 def start_lines(command, holder, tool):

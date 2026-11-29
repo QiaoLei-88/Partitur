@@ -955,13 +955,16 @@ class Ptt(PttCase):
                            "session, rename it: /rename prtr-intg-{n}-abcdef\n"),
                           ("CODEX_THREAD_ID", "to show it, type: /rename "
                            "prtr-intg-{n}-abcdef\n"),
-                          ("ANTIGRAVITY_CONVERSATION_ID", "to show it, type: /rename "
-                           "prtr-intg-{n}-abcdef\n")):
+                          ("ANTIGRAVITY_CONVERSATION_ID", "to set the internal conversation title "
+                           "(not the pane title), type: /rename prtr-intg-{n}-abcdef\n")):
             with self.subTest(key=key):
                 env = dict(self.env(), **{key: f"0-0-0-0-{key[:2].lower()}00abcdef"})
                 r = run("python3", str(self.rec / "bin" / "ptt"), "take", "integrator", env=env)
                 n = r.stdout.strip().rsplit("-", 1)[1]
                 self.assertIn("\n" + line.format(n=n), r.stderr)
+                resumed = run("python3", str(self.rec / "bin" / "ptt"), "resume",
+                              f"integrator-{n}", env=env)
+                self.assertIn("\n" + line.format(n=n), resumed.stderr)
                 run("python3", str(self.rec / "bin" / "ptt"), "leave", f"integrator-{n}",
                     env=env)
 
@@ -1580,8 +1583,9 @@ class Holding(PttCase):
         me = self.ptt("whoami", session=a).stdout
         self.assertIn("session: this one\nsession name: prtr-dsgn-g1-123456\n", me)
         self.assertIn("In Claude Code, so that automatic messages reach this session, rename it: "
-                      "/rename prtr-dsgn-g1-123456; in Codex or Antigravity, to show it, type: /rename "
-                      "prtr-dsgn-g1-123456\n", me)
+                      "/rename prtr-dsgn-g1-123456; in Codex, to show it, type: /rename "
+                      "prtr-dsgn-g1-123456; in Antigravity, to set the internal conversation title "
+                      "(not the pane title), type: /rename prtr-dsgn-g1-123456\n", me)
         other = self.ptt("whoami", "designer-g1", session=b).stdout
         self.assertIn("session name: prtr-dsgn-g1-123456\n", other)
         self.assertNotIn("/rename", other)
