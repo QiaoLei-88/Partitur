@@ -32,9 +32,17 @@ failures, and sandbox approvals.
 
 Changing one of these means changing the tools or skills that use it.
 
+To find an installed project's records, resolve the workspace root's
+`CLAUDE.md` (Claude Code) or `AGENTS.md` (Codex or Antigravity) symlink.
+When both links are installed they resolve to the same file,
+`<records>/PROJECT-RULES.md`. Its parent is a direct child of the
+workspace root. Check for the rules file, `<records>/.partitur-version`
+and `<records>/bin/ptt` there. This also works with a custom `--records`
+name.
+
 | Name or format | Value | Rule |
 | --- | --- | --- |
-| Rules file | `<records>/PROJECT-RULES.md`, Partitur's rules as a marked block, the project's outside it; linked from the workspace root as `CLAUDE.md` (Claude Code) and `AGENTS.md` (Codex), and read by no tool under its own name (a project installed when it was `<records>/CLAUDE.md` has it renamed by `--update`) | F1, F10, F13 |
+| Rules file | `<records>/PROJECT-RULES.md`, Partitur's rules as a marked block, the project's outside it. Each agent reads the workspace-root link for its tool. A project installed when the rules file was `<records>/CLAUDE.md` has it renamed by `--update`. | F1, F10, F13 |
 | Integrator's file | `<records>/handoff/integrator.md` | D15 |
 | Tasks | `<records>/tasks/{open,done,cancelled}/TNNNN[.N...]-slug/`: `charter.md`, `status.md`, events `MMMM-<kind>.md`; template `<records>/tasks/charter-template.md` | G8-G12 |
 | Task IDs | `T` + four-digit number + `.N` per level + `-slug` (`T0007.2-adapter-indexing`), the directory name, never changed; short forms `T0007.2`, `0007.2`, `7.2`, the slug | G10 |
@@ -72,6 +80,24 @@ Changing one of these means changing the tools or skills that use it.
 | Tools | `<records>/bin/ptt` (roles and tasks), `bin/pr` (requests), `bin/test-run`; their code in `bin/lib/<tool>.py` | |
 | Bytecode cache | `$XDG_CACHE_HOME/partitur/bytecode/` (an absolute `XDG_CACHE_HOME`), else `~/.cache/partitur/bytecode/`: one file per tool, source hash, and Python version; never in a repository; deleting it is safe; not written under `python3 -B` or `PYTHONDONTWRITEBYTECODE` | |
 
+With a session ID, `take` and `resume` record a conversation name of the
+form `<project code>-<holder code>-<suffix>` and print the name and its
+`/rename` line on stderr. The suffix usually consists of the last six
+lowercase hex digits of the session UUID. If the name is reserved by a
+different session, core tries six-digit windows successively farther to
+the left in the final group of twelve digits, then suffixes of length
+seven through twelve. For a non-UUID it uses up to the last twelve
+lowercase ASCII letters and digits after stripping other characters.
+Use the complete recorded `session_name` when matching a tool's
+conversation title. A holder without a recorded name has a null value.
+
+For a Claude Code handover, Pult composes `/rename <old session_name>-handed`,
+`/clear` and `/ptt-resume <holder>` from the recorded holder and session
+data. After a new binding, it offers `/rename <new session_name>`.
+The first button appends `-handed` to the entire old name, including its
+suffix. Core’s own handover line replaces that suffix with `handed`.
+For a Carry action, use the command text supplied in the status JSON.
+
 ## Review messages
 
 `ptt record` checks the commit messages in `base..head` of the request's
@@ -92,9 +118,27 @@ retain their original message kinds and fields, including `response`.
 
 ## Project status
 
-`<records>/bin/ptt status --json` writes one JSON object to stdout. It
-uses the same waiting rows as the terminal report and leaves inbox marks
-in place. Additional fields may appear in format 2. Removing a field or
+From the workspace root, run `<records>/bin/ptt status` for the terminal
+report or add `--json` for one JSON object on stdout. Both forms accept
+`--cleanup`. All four read the project without taking the records write
+lock, changing records, moving inbox marks or updating the status token.
+They can run during a write, so fields read at different times can
+reflect different stages of that write. The cleanup inventory can refresh
+its disposable run-header index, described below.
+
+Success exits with status 0. On failure, check the nonzero exit status
+before using stdout. Core reports a diagnostic on stderr (for example,
+exit 1 for missing project records, exit 2 for an unrecognized option).
+The panel can show the last diagnostic line.
+
+In run `20261129T063507Z-0ae679b`, three calls on a one-task project
+with an empty run inventory took 0.083–0.099 s for JSON and 0.092–0.115 s
+for JSON with cleanup. These are elapsed times on that fixture. The
+inventory cost depends on the project's runs and cache. With format 2
+Pult refreshes cleanup separately at startup and about every ten minutes
+per project, retaining the last successful cleanup rows.
+
+Additional fields may appear in format 2. Removing a field or
 changing its type or meaning requires a new format number. Tool identifiers
 are open strings. Adding a tool does not change the format number. Current
 identifiers are `claude`, `codex`, and `agy` (Antigravity); `unknown` means
@@ -113,7 +157,36 @@ neither the records nor the session ID identify a tool.
 | `holders[].resume[]` | Arguments to start a fresh session that continues the named holder from the workspace root. Each entry has the same fields as a launch entry. Pass its `args` unchanged to the executable for its `tool`. A task offers its permitted tools, including any restriction from an amendment. The designer and integrator offer all known tools. Claude Code takes `-n`, the session name without its hash, and `/ptt-resume NAME`. Codex takes one argument, `$ptt-resume NAME`. Antigravity (`agy`) takes `-i` and `/ptt-resume NAME`. |
 | `requests[]` | Open requests with integer `number`, `title`, recorded `task` and `repo`, protocol `step`, latest message `kind` and `author`, original `requester` and latest recording holder `writer` (nullable). |
 
-A reader discovers `status_token_path` with its first status call. Once it
+A holder's role is `designer` for the root design task, `integrator` for
+the integration role and null for other tasks. Task holders have kind
+`design`, `track` or `worker` and a canonical task ID such as `T0012.1`.
+The integrator has kind `integrator` and a null task. Pult uses the role,
+kind and task ID to label and order sessions.
+
+A take offer uses `designer` for `T0000`, `integrator` for the free role,
+or a short task number such as `12.1`. Pult matches a short number to
+`tasks[].id` by padding its first component to four digits and prefixing
+`T`, preserving each dotted component. In format 2 the task list contains
+open tasks in states `draft`, `ready`, `blocked` or `held`. Format 1 also
+listed archived tasks. Pult filters out `closed` and `cancelled` when
+reading those entries.
+
+Pult has an interim dependency on display wording when it identifies a
+review decision for presentation by the integrator. For a row with actor
+`user`, it matches the entire item as `PR <number>` or
+`PR <number> (T<short task number>)` (for example, `PR 42 (T12.1)`).
+It matches the entire step as `waiting for decision` or
+`waiting for decision on <nonempty text>`. These strings are display
+text. This interim dependency is to be replaced by structured data.
+
+In Pult `305729f` the in-session handover buttons described above are
+Claude Code only. Core supplies the tool-specific resume command in
+`holders[].resume[].args`, including `$ptt-resume NAME` for Codex.
+
+A reader discovers `status_token_path` with its first JSON status call.
+The token is `ptt-status-token` in the records repository's Git directory.
+Pult recognizes formats 1 and 2. Its panel requires the token field,
+including when probing an older core. Once a reader
 knows the path, it reads the token **before** starting the status call
 whose result it will cache (including the first such call after discovery).
 On success it remembers that value alongside the result. A write during

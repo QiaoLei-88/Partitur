@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Panel authors can use the existing sections in [parameters.md](parameters.md)
+  to locate a project's records, match session names and read its status,
+  including during a records write.
+
 - Use `ptt pr-settle merged|closed N`. The deprecated `ptt pr-move N merged|closed`
   remains available for at least one full release cycle from the first published notice.
 
