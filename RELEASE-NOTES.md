@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Settle cleanup candidates from your own runs before reporting done.
+  The command lists the outstanding paths. Correct misdeclared builds in the run record.
+
 - Antigravity now identifies the internal conversation title in the rename
   instruction printed by take and resume.
 

@@ -131,6 +131,11 @@ def cmd_done(a):
     need(i["state"] == "held" and i["holder"] == a.as_, f"{a.as_} does not hold task {tid(i['number'])}")
     need(not i["done"], f"task {tid(i['number'])} is already reported done")
     need(not i["leave_request"], f"{a.as_} asked to leave task {tid(i['number'])}; settle that first")
+    owned = sibling("test-run")["owned_inventory"](a.as_)
+    candidates = [str(target.path) for run in owned for target in run.targets]
+    if candidates:
+        die(f"settle cleanup candidates from your runs before reporting done "
+            f"(test-run gc --as {a.as_}):\n" + "\n".join(candidates))
     add_event(i["dir"], "done", dict(by=a.as_, requests=a.requests or ""), a.text or "",
               f"task {tid(i['number'])}: {a.as_} reports done")
     print(f"reported; {supervisor(i['number']) or 'the user (supervisor vacant)'} "

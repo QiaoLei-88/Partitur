@@ -241,6 +241,11 @@ a backfilled merge has no known start. Reading the merge notice clears
 Carry. An open request hides the done-report wait. A done event after
 the merge ends it, including after reopening the task.
 
+Before recording a done report, `ptt done` checks the candidates that
+`test-run gc --as NAME` identifies in that holder's runs. It lists each
+outstanding path and exits with an error. Correct an erroneous `builds:`
+declaration on a retained run with its reason in `run.md`.
+
 `rows[].detail` is null unless a row describes a cleanup or review decision.
 Use `ptt status --cleanup` (also with `--json`) for the whole status
 with cleanup rows added. The default status omits these rows and does

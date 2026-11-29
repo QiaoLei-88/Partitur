@@ -16,11 +16,21 @@ writes; other work needs AtE (rules file).
    nothing new. A criterion without such a record, or observed only on a
    proxy, is not met unless the user confirmed it; state unknowns and
    skipped work as such.
-2. Before recording status, settle both inventories with the user:
+2. Whoever creates a resource releases it before their hold ends, at the
+   level where it was created. A rule may assign a successor, as for the
+   integrator's cleanup of merged requests' worktrees and branches. For
+   any other exception, record the reason and the user's decision with
+   the item. *(Proposed, D21)*
+
+   Before recording status, settle both inventories with the user:
    - Run `<records>/bin/test-run gc --as <name>` and follow `/ptt-disk` for
      run records and this session's scratchpad. Report the candidates, total
      and commands, and which runs stay because their head is open. Worktrees
      and branches of merged requests belong to the integrator (`/ptt-pr-cleanup`).
+     Keep intermediate products separate from cited evidence from the start.
+     Declare only directories that contain nothing cited. If a retained run
+     has a wrong `builds:`, correct it in `run.md` and record the reason
+     there. `ptt done` lists and refuses outstanding candidates from your runs.
    - Read "Started outside the tools" in the status record. Check against
      what you started, including when the section is absent. List outstanding
      entries and how you would stop, remove or keep each one. Use the recorded
