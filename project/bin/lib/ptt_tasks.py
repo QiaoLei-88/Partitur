@@ -37,6 +37,14 @@ def check_depends(number, refs):
     return deps
 
 
+def check_requests(kind, value):
+    if kind == "worker":
+        need(request_count(value) is not None,
+             "a worker task requires a planned request count of at least 1 (--requests N)")
+    else:
+        need(value is None, "--requests is only for worker tasks")
+
+
 def cmd_mktask(a):
     held = held_by(a.as_)
     if not (held and held[0] == "task" and held[1]["kind"] == "design"):
@@ -47,6 +55,7 @@ def cmd_mktask(a):
     need(a.slug not in ("designer", "integrator") and not re.match(r"t\d", a.slug),
          "slug: `designer`, `integrator`, and t<digit>... are reserved for roles and task IDs")
     need(a.kind in KINDS, f"kind must be one of {', '.join(KINDS)}")
+    check_requests(a.kind, a.requests)
     open_tasks = all_tasks(("open",))
     need(not [t for t in open_tasks if t[2].name.split("-", 1)[1] == a.slug],
          f"an unfinished task is already named {a.slug}")
@@ -62,6 +71,7 @@ def cmd_mktask(a):
     template = TASKS / "charter-template.md"
     body = template.read_text() if template.exists() else "# Task {{NUMBER}}: {{TITLE}}\n"
     text = (f"---\ntask: {tid(number)}\nkind: {a.kind}\ndepends: {', '.join(map(tid, depends))}\n"
+            + (f"requests: {a.requests}\n" if a.requests is not None else "")
             + (f"tool: {a.tool}\n" if a.tool is not None else "")
             + f"designer: {a.as_}\ndate: {date.today().isoformat()}\n---\n\n"
             + body.replace("{{TITLE}}", a.slug.replace("-", " ").capitalize())
@@ -80,6 +90,7 @@ def cmd_ready(a):
          "placeholders; fill them in first")
     need(i["kind"] in KINDS, f"kind '{i['kind']}' must be one of {', '.join(KINDS)}")
     need(i["tool"] in TOOL_CHOICES, "task tool must be claude, codex, agy, or any")
+    check_requests(i["kind"], front_matter(i["dir"] / "charter.md")[0].get("requests"))
     deps = check_depends(i["number"], i["depends"])
     need(deps == i["depends"], "write the charter's `depends:` as task IDs: "
          + ", ".join(map(tid, deps)))
@@ -96,6 +107,9 @@ def cmd_amend(a):
          f"task {tid(i['number'])} is {i['state']}: a draft is edited directly, a finished task "
          "is not amended")
     fields = dict(by=a.as_)
+    if a.requests is not None:
+        check_requests(i["kind"], a.requests)
+        fields["requests"] = a.requests
     if a.tool is not None:
         fields["tool"] = a.tool
     if a.depends is not None:

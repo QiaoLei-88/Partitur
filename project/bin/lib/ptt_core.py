@@ -848,6 +848,14 @@ def adopted_numbers(event):
     return {n.strip().zfill(4) for n in event.get("amends", "").split(",")}
 
 
+def request_count(value):
+    try:
+        count = int(value)
+    except (TypeError, ValueError):
+        return None
+    return count if count >= 1 else None
+
+
 def raw_info(task):
     place, number, d = task
     charter = front_matter(d / "charter.md")[0] if (d / "charter.md").exists() else {}
@@ -855,13 +863,16 @@ def raw_info(task):
                 kind=charter.get("kind", "track"), tool=charter.get("tool", "any"),
                 depends=parse_ids(charter.get("depends", "")),
                 state="ready" if number == ROOT else "draft", holder=None, last_holder=None,
-                takes=0, sessions=[],
+                takes=0, sessions=[], requests_planned=request_count(charter.get("requests")),
+                requests_merged=0,
                 leave_request=None, done=None, amended=[], ready_changes={}, close_event=None)
     for e in events(d):
         k = e["kind"]
         if k == "release":
             info["state"] = "ready"
         elif k == "amend":
+            if "requests" in e:
+                info["requests_planned"] = request_count(e["requests"])
             if "tool" in e:
                 info["tool"] = e["tool"]
             if "depends" in e:
@@ -894,7 +905,10 @@ def raw_info(task):
                         sessions=[])
             if k == "close":
                 info["close_event"] = e["path"]
-        if k == "merge":
+        if k == "merge-count":
+            info["requests_merged"] = int(e["total"])
+        elif k == "merge":
+            info["requests_merged"] += 1
             info["pending_merge"] = e
         elif k == "done":
             info["pending_merge"] = None

@@ -152,8 +152,10 @@ class PttCase(unittest.TestCase):
     def designer(self):
         return self.ptt("take", "designer").stdout.strip()
 
-    def task(self, slug, by, kind="track", depends=None):
+    def task(self, slug, by, kind="track", depends=None, requests=1):
         extra = ["--depends", depends] if depends else []
+        if kind == "worker":
+            extra.extend(["--requests", str(requests)])
         path = Path(self.ptt("mktask", slug, "--as", by, "--kind", kind, *extra).stdout.strip())
         self.fill(path)
         number = path.parent.name.split("-")[0]
@@ -1657,7 +1659,7 @@ class Holding(PttCase):
                           f"  Claude Code: claude -n {name} \"/ptt-take {what}\"\n"
                           f"  Codex: codex '$ptt-take {what}'\n", out)
         d = self.designer()
-        path = Path(self.ptt("mktask", "probe", "--as", d, "--kind", "worker").stdout.strip())
+        path = Path(self.ptt("mktask", "probe", "--as", d, "--kind", "worker", "--requests", "1").stdout.strip())
         self.fill(path)
         lines(self.ptt("ready", "1", "--as", d).stdout, "prtr-wrkr-t1", "1")
         # a blocked task cannot be taken yet: no lines
@@ -2086,7 +2088,7 @@ class Requests(PttCase):
         self.assertIn("seeded: yes", event.read_text())
         baseline = event.read_bytes()
         head = run("git", "-C", self.rec, "rev-parse", "HEAD").stdout
-        (self.rec / ".git/ptt-seeded-task-merges-v2").unlink()
+        (self.rec / ".git/ptt-seeded-task-merges-v3").unlink()
         self.ptt("seed-live")
         self.assertEqual(head, run("git", "-C", self.rec, "rev-parse", "HEAD").stdout)
 
@@ -2954,6 +2956,51 @@ class Reading(PttCase):
         self.assertIn("0004-response.md", conversation)
         self.assertIn("Private objection.", conversation)
 
+    def test_request_progress_follows_worker_plan_and_kind(self):
+        designer = self.designer()
+        pins = self.request_pins()
+        for kind in ("track", "design"):
+            self.assertIn("only for worker", self.refused(
+                "mktask", kind + "-plan", "--as", designer, "--kind", kind, "--requests", "1"))
+        for value in ([], ["--requests", "0"], ["--requests", "-1"]):
+            self.assertIn("at least 1", self.refused(
+                "mktask", "worker-plan", "--as", designer, "--kind", "worker", *value))
+        request_number = 0
+        for kind in ("worker", "design", "track"):
+            task = self.task(kind + "-plan", designer, kind=kind, requests=2)
+            holder = self.ptt("take", task).stdout.strip()
+            if kind != "worker":
+                self.assertIn("only for worker", self.refused(
+                    "amend", task, "--as", designer, "--requests", "2", "--text", "plan"))
+            else:
+                self.assertIn("at least 1", self.refused(
+                    "amend", task, "--as", designer, "--requests", "0", "--text", "plan"))
+
+            def check(merged, expected):
+                state = json.loads(self.ptt("status", "--json").stdout)
+                entry, = (t for t in state["tasks"] if t["id"] == task)
+                self.assertEqual(entry["requests_planned"], 2 if kind == "worker" else None)
+                self.assertEqual(entry["requests_merged"], merged)
+                steps = [r["step"] for r in state["rows"] if r["actor"] == holder and
+                         (r["step"].startswith("submit ") or r["step"] == "write the done report")]
+                self.assertEqual(steps, [expected] if expected else [])
+
+            merged = 0
+            check(0, "submit request 1 of 2" if kind == "worker" else None)
+            for outcome in ("closed", "merged", "merged"):
+                request_number += 1
+                request = self.rec / "pr/open" / f"{request_number:06d}-work"
+                request.mkdir(parents=True)
+                (request / "0001-request.md").write_text(
+                    f"---\nkind: request\nsession: {holder}\ntask: {task}\n{pins}\n---\n")
+                self.ptt("record", "-m", "submit", str(request))
+                check(merged, None)
+                self.ptt("pr-settle", outcome, str(request_number), "-m", outcome,
+                         "--merge-commit", "ab123456")
+                merged += outcome == "merged"
+                expected = ("submit request 1 of 2", "submit request 2 of 2", "write the done report")
+                check(merged, expected[merged] if kind == "worker" else None)
+
     def test_status_waits_for_done_after_the_last_merge(self):
         designer = self.designer()
         integrator = self.ptt("take", "integrator", session="I").stdout.strip()
@@ -2980,7 +3027,7 @@ class Reading(PttCase):
         for start, tool, key, command in ((1, "codex", "CODEX_THREAD_ID", "$ptt-inbox"),
                                           (6, "claude", "CLAUDE_CODE_SESSION_ID", "/ptt-inbox")):
             with self.subTest(tool=tool), patch.dict(os.environ, GIT_COMMITTER_DATE=stamp):
-                task = self.task(tool, designer, kind="worker")
+                task = self.task(tool, designer, kind="worker", requests=2)
                 env = dict(self.env(), **{key: tool + "-session"})
                 cli = ("python3", str(self.rec / "bin/ptt"))
                 worker = run(*cli, "take", task, env=env).stdout.strip()
@@ -3639,9 +3686,39 @@ class Seed(PttCase):
         self.ptt("seed-live")
         self.assertFalse(pending.exists())
 
+    def test_upgrade_counts_all_legacy_merges_without_changing_the_last_wait(self):
+        designer = self.designer()
+        task = self.task("legacy", designer, kind="worker")
+        directory = self.rec / "tasks/open" / f"{task}-legacy"
+        charter = directory / "charter.md"
+        charter.write_text(charter.read_text().replace("requests: 1\n", ""))
+        holder = self.ptt("take", task).stdout.strip()
+        pins = self.request_pins()
+        for n in (1, 2):
+            request = self.rec / "pr/merged" / f"{n:06d}-old"
+            request.mkdir(parents=True)
+            (request / "0001-request.md").write_text(f"---\n{pins}\ntask: {task}\n---\n")
+            run("git", "-C", self.rec, "add", str(request), str(charter))
+            run("git", "-C", self.rec, "commit", "-qm", f"pr {n:06d}: merged as a1b2c3d")
+        (self.rec / ".git/ptt-seeded-task-merges-v2").write_text("1\n")
+        self.ptt("seed-live")
+        state = json.loads(self.ptt("status", "--json").stdout)
+        row, = (r for r in state["rows"] if r["item"] == "T1 (PR 2 merged as a1b2c3d)")
+        self.assertEqual((row["actor"], row["step"], row["since"]),
+                         (holder, "submit the next request or write the done report", None))
+        legacy, = (t for t in state["tasks"] if t["id"] == task)
+        self.assertEqual((legacy["requests_planned"], legacy["requests_merged"]), (None, 2))
+        head = run("git", "-C", self.rec, "rev-parse", "HEAD").stdout
+        (self.rec / ".git/ptt-seeded-task-merges-v3").unlink()
+        self.ptt("seed-live")
+        self.assertEqual(run("git", "-C", self.rec, "rev-parse", "HEAD").stdout, head)
+        self.ptt("amend", task, "--as", designer, "--requests", "3", "--text", "one more")
+        steps = [r["step"] for r in json.loads(self.ptt("status", "--json").stdout)["rows"]]
+        self.assertIn("submit request 3 of 3", steps)
+
     def test_upgrade_seeds_the_done_report_wait_before_a_task_is_taken(self):
         designer = self.designer()
-        number = self.task("unheld", designer)
+        number = self.task("unheld", designer, kind="worker")
         task = self.rec / "tasks/open" / f"{number}-unheld"
         request = self.rec / "pr/merged/000001-probe"
         request.mkdir(parents=True)

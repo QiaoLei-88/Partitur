@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- New worker charters require `mktask --requests N`. Status uses the planned
+  and merged counts to prompt the next request or the done report.
+
 - Take and named resume show the integrator how to list requests and give
   task holders the show commands for their open requests.
 

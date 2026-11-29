@@ -158,7 +158,7 @@ neither the records nor the session ID identify a tool.
 | `holders[].resume[]` | `tool`, `args` | Start a fresh session to continue the holder from the workspace root. Pass the ordered string arguments unchanged to the executable for the given tool. A task offers the tools its charter and amendments permit. The designer and integrator offer all known tools. Claude Code takes `-n`, the session name without its hash, and `/ptt-resume NAME`. Codex takes one argument, `$ptt-resume NAME`. Antigravity takes `-i` and `/ptt-resume NAME`. |
 | `ended[]` | `holder`, `end`, `date`, `session_name`, `ended_session_name`, `seen`, `carry_command` | Ends from today and the preceding six local calendar dates. Each gives the holder, ending (closed, left, freed or cancelled), local date (YYYY-MM-DD), last live name and recorded ended name (both nullable). Seen is true once the last bound session's inbox reports the end, and for the holder's own leave. |
 | `ended[].carry_command` | `tool`, `text` | While unseen, the last bound session's tool and command text as in a waiting row. Null when seen or when no session is recorded. |
-| `tasks[]` | `id`, `slug`, `state`, `holder`, `depends`, `blocked_by` | Unfinished tasks, with canonical ID, slug, state, current holder (nullable), and lists of dependency IDs and blocking IDs. |
+| `tasks[]` | `id`, `slug`, `state`, `holder`, `depends`, `blocked_by`, `requests_planned`, `requests_merged` | Unfinished tasks, with canonical ID, slug, state, current holder (nullable), and lists of dependency IDs and blocking IDs. |
 | `takeable[]` | `take`, `holder`, `start`, `launch` | Argument to take an available role or task, next holder name, human-readable start lines and argument vectors for launchers. |
 | `takeable[].start` | `Claude Code`, `Codex`, `Antigravity` | Map from each permitted tool's display name to its complete command. An offer can have a subset of these keys. |
 | `takeable[].launch[]` | `tool`, `args` | From the workspace root, run the configured executable for the tool with these ordered string arguments unchanged. For example, `{"tool":"codex","args":["$ptt-take 12.1"]}` passes one argument. |
@@ -230,14 +230,23 @@ remain readable, including an old notification with an unknown merge commit.
 `install --update` runs the locked `ptt seed-live` operation to backfill
 the last merge still awaiting a done report for each open task, including
 unheld tasks and tasks with an open request. A seeded event has `seeded: yes`; its recording
-date is the update time. The Git directory's `ptt-seeded-task-merges-v2`
-marker records completion even after a held-task-only upgrade. Repeating the operation preserves existing
+date is the update time. A `merge-count` event supplies the historical total when earlier merges lack
+task-local events. It leaves the last merge wait intact. The Git directory's
+`ptt-seeded-task-merges-v3` marker records completion. Repeating the operation preserves existing
 records; a missing completion marker retries the migration.
 
-A held task with a merged request and no open request has one
-`write the done report` row until a done report follows its latest merge.
-The item names the task, request and code merge commit from the last
-task-local merge event. A new merge starts its own recorded wait;
+A new worker charter requires `requests: N` (N >= 1). Use `ptt mktask
+--requests N` to set the plan and `ptt amend --requests N` to revise it.
+Design and track tasks reject this option. Each unfinished task reports its
+effective `requests_planned` (null without a plan) and integer
+`requests_merged`. Only merged requests naming that task count.
+
+A held worker with a plan and no open request sees `submit request k of N`,
+starting at 1 and advancing on each merge. Once the total has been reached,
+the row reads `write the done report`. A worker with a legacy charter and no
+plan sees `submit the next request or write the done report`.
+Design and track tasks receive no request-progress row. After a merge the
+item names the task, request and code merge commit from its task-local event. A new merge starts its own recorded wait;
 a backfilled merge has no known start. Reading the merge notice clears
 Carry. An open request hides the done-report wait. A done event after
 the merge ends it, including after reopening the task.

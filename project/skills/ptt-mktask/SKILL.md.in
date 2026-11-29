@@ -16,11 +16,12 @@ subtasks of its scope. `<name>` is your holder name.
 1. From the recent discussion, decide with the user: a slug
    (`wall-distance`), the kind (`track` research, `worker` implementation,
    `design` a sub-scope with its own tasks), and the tasks it depends on, if
-   any; also a tool restriction if needed (`claude`, `codex`, `agy`, or `any`,
+   any. For a worker, agree the number of requests expected to merge.
+   Choose a tool restriction if needed (`claude`, `codex`, `agy`, or `any`,
    the default when absent), which restricts taking to a matching known
    tool.
-2. `<records>/bin/ptt mktask <slug> --as <name> --kind <kind> [--depends N,N] [--tool claude|codex|agy|any]`
-   prints the charter's path.
+2. `<records>/bin/ptt mktask <slug> --as <name> --kind <kind> [--depends N,N] [--tool claude|codex|agy|any] [--requests N]`
+   prints the charter's path. Pass `--requests N` for workers only (N >= 1).
 3. Fill in the charter from the discussion (or a brief the user names, cited
    as its source): goal, read-first list by repository, path, and commit or
    request number, scope, where results go, merge order, out of scope,
@@ -51,7 +52,8 @@ A released charter is never edited; an agreed change is an amendment:
 `<records>/bin/ptt amend <N> --as <name> --text "<change>"`, with `--depends
 N,N` to replace its dependencies (checked for cycles), and `--tool
 claude|codex|agy|any` to replace its tool restriction. This affects future takes;
-an existing holder keeps the task. A holder sees it in
+an existing holder keeps the task. For a worker, `--requests N` revises the
+planned total. A holder sees the amendment in
 its inbox (with an active prompt hook, at the user's next message;
 otherwise at its next `/ptt-inbox`).
 

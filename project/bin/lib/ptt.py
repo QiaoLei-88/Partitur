@@ -44,10 +44,11 @@ task; a task is given by its ID, `T0007` (also `0007` or `7`), sub-task
                                    supervisor (or --as user): free a task or role whose
                                    holder is gone
   ptt mktask SLUG --as NAME [--kind track|worker|design] [--depends TASK,TASK]
-             [--tool claude|codex|agy|any]
+             [--tool claude|codex|agy|any] [--requests N (required for a worker)]
                                    designer: create a draft task; prints its charter path
   ptt ready TASK --as NAME         designer: release a completed draft for taking
   ptt amend TASK --as NAME --text TEXT [--depends TASK,TASK] [--tool claude|codex|agy|any]
+             [--requests N (worker only)]
                                    designer: amend a released charter
   ptt adopt TASK N[,N] --as NAME [--text TEXT]
                                    holder: adopt the named amendment event numbers
@@ -326,10 +327,10 @@ def run_main():
     add("approve-leave", "task", as_=True)
     add("free", "what", as_=True, reason=dict(required=True), force=dict(action="store_true"))
     add("mktask", "slug", as_=True, kind=dict(default="track"), depends=dict(),
-        tool=dict(choices=TOOL_CHOICES))
+        tool=dict(choices=TOOL_CHOICES), requests=dict(type=int))
     add("ready", "task", as_=True)
     add("amend", "task", as_=True, text=dict(required=True), depends=dict(),
-        tool=dict(choices=TOOL_CHOICES))
+        tool=dict(choices=TOOL_CHOICES), requests=dict(type=int))
     add("adopt", "task", "numbers", as_=True, text=dict())
     add("done", "task", as_=True, requests=dict(), text=dict())
     add("close", "task", as_=True)
