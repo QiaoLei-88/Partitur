@@ -55,7 +55,7 @@ name.
 | Request hints | Take and named resume print request hints on standard error. The integrator gets the list and show commands. A task holder gets one line with `pr show N` for each open request they submitted or that names their task, in number order. | C1 |
 | Antigravity session title | On take and resume, the rename line sets the internal conversation title. The pane has its own title. | G21 |
 | Handover markers | `<records>/.git/ptt-handover/<holder name>`: left at a quiet point (`ptt handover`), orders the list of `ptt resume` without a name; removed on the holder’s next records write; missing means no known handover; not committed | G19 |
-| Handed-over conversation titles | In the bound session, `ptt handover NAME` prints `/rename` with the recorded session name's hash replaced by `handed`. The user sets the title before opening a fresh session. Titles may repeat. Only the displayed title changes; the binding and marker keep their usual lifetime. In Antigravity the title is internal to the conversation. | G19 |
+| Handed-over conversation titles | In the bound session, `ptt handover NAME` prints `/rename` with `-handed` appended to the entire recorded session name, including its hash. The user sets the title before opening a fresh session. Only the displayed title changes; the binding and marker keep their usual lifetime. In Antigravity the title is internal to the conversation. | G19 |
 | Records lock | `<records>/.git/ptt.lock.d/`: names its owner (machine, process, start); removed only when the owner is known gone (`ptt unlock`) | F11 |
 | Task activity | `<records>/.git/ptt-task-write/<task directory name>` holds the Unix commit time of the last write in that open directory, including a designer's amendment. Missing means the last task write is unknown. |
 | End journal | `<records>/.git/ptt-ended.json`: the ending commands record recent hold ends, including a later cancellation. A missing journal means recent ends are unknown. An update seeds the last seven local calendar dates from existing records. | G17 |
@@ -96,8 +96,7 @@ conversation title. A holder without a recorded name has a null value.
 For a Claude Code handover, Pult composes `/rename <old session_name>-handed`,
 `/clear` and `/ptt-resume <holder>` from the recorded holder and session
 data. After a new binding, it offers `/rename <new session_name>`.
-The first button appends `-handed` to the entire old name, including its
-suffix. Core’s own handover line replaces that suffix with `handed`.
+Core provides the same first command in `holders[].handover.rename`.
 For a Carry action, use the command text supplied in the status JSON.
 
 ## Review messages
@@ -154,7 +153,7 @@ neither the records nor the session ID identify a tool.
 | `rows[].detail` | `review`, `recommendation`, `required`, `author`, `disputed` | A request awaiting the user's review decision, explained below. A changes decision then waits on the author until a reply, which waits on the integrator for re-review. |
 | `rows[].detail` | `holder`, `count` | A cleanup reminder identifies the creator and the number of run records with candidates. All other rows outside these two cases have null detail. |
 | `holders[]` | `name`, `role`, `task`, `kind`, `slug`, `level`, `supervisor`, `session_id`, `session_name`, `tool`, `resume`, `unseen`, `handover` | Each live holder has a name, role and/or task (null where inapplicable), kind, slug, numeric depth and supervisor. Session ID and recorded conversation name can be null. The tool is recorded by take or resume, or inferred from a legacy session ID. The unseen count is an integer. |
-| `holders[].handover` | `at`, `session_id` | Null or the UTC ISO 8601 time ending in `Z` and the session that left the marker. The marker applies while its hold and session binding continue. The holder's next attributed write removes it. Other holders' writes and status reads preserve it. A marker can exist while the session process still runs. |
+| `holders[].handover` | `at`, `session_id`, `rename` | Null without a marker. Otherwise the object holds its UTC ISO 8601 time ending in `Z`, the session that left it, and the ready `/rename <recorded name>-handed` command (null without a recorded name). The marker applies while its hold and session binding continue. The holder's next attributed write removes it. Other holders' writes and status reads preserve it. A marker can exist while the session process still runs. |
 | `holders[].resume[]` | `tool`, `args` | Start a fresh session to continue the holder from the workspace root. Pass the ordered string arguments unchanged to the executable for the given tool. A task offers the tools its charter and amendments permit. The designer and integrator offer all known tools. Claude Code takes `-n`, the session name without its hash, and `/ptt-resume NAME`. Codex takes one argument, `$ptt-resume NAME`. Antigravity takes `-i` and `/ptt-resume NAME`. |
 | `ended[]` | `holder`, `end`, `date`, `session_name`, `ended_session_name`, `seen`, `carry_command` | Ends from today and the preceding six local calendar dates. Each gives the holder, ending (closed, left, freed or cancelled), local date (YYYY-MM-DD), last live name and recorded ended name (both nullable). Seen is true once the last bound session's inbox reports the end, and for the holder's own leave. |
 | `ended[].carry_command` | `tool`, `text` | While unseen, the last bound session's tool and command text as in a waiting row. Null when seen or when no session is recorded. |

@@ -1076,6 +1076,10 @@ def session_name_of(d):
     return name
 
 
+def handover_rename(name):
+    return f"/rename {name}-handed" if name else None
+
+
 def rename_line(name):
     """The line asking the user to give this session the name NAME in the
     calling tool, with the reason: in Claude Code, nudges reach a session

@@ -430,7 +430,7 @@ class Ptt(PttCase):
                 handover = native("handover", holder).stdout
                 if key:
                     generation = holder.split("-")[-1]
-                    self.assertIn(f"/rename prtr-intg-{generation}-handed\n", handover)
+                    self.assertIn(f"/rename prtr-intg-{generation}-a-handed\n", handover)
                     self.assertEqual("internal conversation title" in handover,
                                      key == "ANTIGRAVITY_CONVERSATION_ID")
                 else:
@@ -3570,10 +3570,14 @@ class Reading(PttCase):
             self.assertEqual(snapshot(), before)
             return {h["name"]: h["handover"] for h in state["holders"]}
 
-        self.ptt("handover", designer, session="D")
+        name = next(h["session_name"] for h in json.loads(self.ptt("status", "--json").stdout)["holders"]
+                    if h["name"] == designer)
+        output = self.ptt("handover", designer, session="D").stdout
+        rename = f"/rename {name}-handed"
+        self.assertIn(f"type: {rename}\n", output)
         marker = directory / designer
         marker.write_text(re.sub(r"time=.+", "time=1577934245.125", marker.read_text()))
-        expected = dict(at="2020-01-02T03:04:05.125000Z", session_id="D")
+        expected = dict(at="2020-01-02T03:04:05.125000Z", session_id="D", rename=rename)
         self.assertEqual(status(), {designer: expected, integrator: None})
         self.ptt("handover", integrator, session="I")
         before = snapshot()

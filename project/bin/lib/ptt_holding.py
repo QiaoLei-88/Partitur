@@ -320,10 +320,10 @@ def cmd_handover(a):
     replace_text(handover_dir() / a.name, marker)
     STATUS_CHANGED = True
     if sid and sessions and sessions[-1] == sid:
-        name = session_name_of(directory)
-        if name:
+        command = handover_rename(session_name_of(directory))
+        if command:
             title = "internal conversation title" if calling_tool() == "agy" else "conversation title"
-            print(f"To mark the handover in the {title}, type: /rename {name.rsplit('-', 1)[0]}-handed")
+            print(f"To mark the handover in the {title}, type: {command}")
     print(f"handover left: a fresh session continues {a.name} with `ptt resume {a.name}` "
           f"({skill(f'ptt-resume {a.name}')})")
 

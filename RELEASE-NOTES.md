@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Handover appends `-handed` to the full recorded session name. Panels can
+  use the same command from `holders[].handover.rename` in status JSON.
+
 - New worker charters require `mktask --requests N`. Status uses the planned
   and merged counts to prompt the next request or the done report.
 

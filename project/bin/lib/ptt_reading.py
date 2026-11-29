@@ -400,7 +400,8 @@ def records_status():
     marked = handovers({h["name"]: h["session_id"] for h in holders})
     for h in holders:
         stamp = marked.get(h["name"])
-        h["handover"] = (dict(at=stamp.isoformat().replace("+00:00", "Z"), session_id=h["session_id"])
+        h["handover"] = (dict(at=stamp.isoformat().replace("+00:00", "Z"), session_id=h["session_id"],
+                              rename=handover_rename(h["session_name"]))
                          if stamp else None)
     by_name = {h["name"]: h for h in holders}
     rows = []
