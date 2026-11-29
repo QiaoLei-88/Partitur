@@ -397,6 +397,7 @@ class RunGc(unittest.TestCase):
     branch_commit = Workspace.branch_commit
     request = Workspace.request
     records_with_ptt = Workspace.records_with_ptt
+    session_env = Workspace.session_env
 
     def setUp(self):
         Workspace.setUp(self)
@@ -600,6 +601,51 @@ class RunGc(unittest.TestCase):
         self.assertEqual(details[f"{owner} has 1 run record to clean up"], {"holder": owner, "count": 1})
         self.assertEqual(details["PR 2"], {"review": "0002", "recommendation": "merge",
                                            "required": [], "author": "none", "disputed": []})
+
+    def test_status_json_matches_documented_fields(self):
+        # Make both detail variants, both Carry objects, a live handover and
+        # unrestricted start lines appear in the installed command's output.
+        ptt = self.records / "bin/ptt"
+        designer = self.session_env("designer-session")
+        integrator = self.session_env("integrator-session")
+        run(ptt, "nudges", "off")
+        holder = run(ptt, "take", "designer", env=designer).stdout.strip()
+        run(ptt, "take", "integrator", env=integrator)
+        run(ptt, "free", "integrator", "--as", "user", "--reason", "fixture")
+        self.cited_run(files=["build/a.o"], builds="build")
+        self.request("open", "000002", "pending", self.base,
+                     dict(kind="review", author="reviewer", recommendation="merge"))
+        notes = self.records / "handoff/notes"
+        notes.mkdir(parents=True, exist_ok=True)
+        message(notes / "unread.md", to="designer", **{"from": "user"})
+        self.records_commit()
+        run(ptt, "handover", holder, env=designer)
+
+        # Each table row describes the complete set of keys of one object.
+        # A repeated path describes alternatives such as review and cleanup.
+        documented = set()
+        parameters = (HERE / "parameters.md").read_text()
+        table = parameters.split("| JSON object | Fields | Meaning |\n", 1)[1].split("\n\n", 1)[0]
+        for line in table.splitlines()[1:]:
+            path, fields = line.split("|")[1:3]
+            keys = tuple(sorted(re.findall(r"`([^`]+)`", fields)))
+            documented.add((path.strip().strip("`"), keys))
+
+        observed = set()
+
+        def visit(value, path):
+            if isinstance(value, dict):
+                observed.add((path or "status", tuple(sorted(value))))
+                for key, child in value.items():
+                    visit(child, f"{path}.{key}" if path else key)
+            elif isinstance(value, list):
+                for child in value:
+                    visit(child, path + "[]")
+
+        for options in ((), ("--cleanup",)):
+            output = run(ptt, "status", "--json", *options, cwd=self.root).stdout
+            visit(json.loads(output), "")
+        self.assertSetEqual(documented, observed)
 
     def test_status_header_index_tracks_changes_and_recovers(self):
         first = self.make_run("first", "me", "topic", self.base)
