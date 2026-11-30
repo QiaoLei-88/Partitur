@@ -317,6 +317,27 @@ class Repo(unittest.TestCase):
         self.assertRegex(index, r"\| E11 \| A change or proposal is right only when "
                                 r"[^|]* \| Proposed \|")
 
+    def test_request_and_reply_state_invariant_and_search(self):
+        """T0057: the author's side of E11, where a reviewer can check it."""
+        def text(*parts):
+            return " ".join(ROOT.joinpath(*parts).read_text().split())
+        submit = text("project", "skills", "ptt-pr-submit", "SKILL.md.in")
+        for phrase in ("For each change, name the invariant it relies on",
+                       "not only the case you tried",
+                       "search for the same pattern elsewhere",
+                       "the others are listed in the request, unchanged",
+                       "## Invariants Per change: the invariant it relies on",
+                       "with the search used (command and result)",
+                       "go under Open items, unchanged"):
+            self.assertIn(phrase, submit)
+        self.assertLess(submit.index("## Commits"), submit.index("## Invariants"))
+        self.assertLess(submit.index("## Invariants"), submit.index("## Verification"))
+        self.assertIn("For each added or changed commit, give its invariant and the "
+                      "search for the same pattern, as in the request (`ptt-pr-submit`).",
+                      text("project", "skills", "ptt-pr-reply", "SKILL.md.in"))
+        self.assertIn("a reply does so for added or changed commits *(Proposed, E11)*",
+                      text("flows", "requests.md"))
+
     def test_rules_name_commands_in_the_sessions_tool(self):
         rules = " ".join((ROOT / "templates" / "rules.md").read_text().split())
         self.assertIn("Name a command for the user in your own tool's notation.", rules)

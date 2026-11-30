@@ -74,7 +74,10 @@ repository, and a table maps repositories to checkouts and main branches
    `range-diff` summary (C8). Why: a rewritten head is otherwise unreachable,
    and the review that read it can no longer be checked.
 9. **History quality.** Atomic commits are a review criterion; the aim is
-   one logical change per commit, not fewer commits (C9).
+   one logical change per commit, not fewer commits (C9). A request
+   states, per change, the invariant it relies on and where else the same
+   pattern occurs, with the search used; a reply does so for added or
+   changed commits *(Proposed, E11)*.
 10. **Merge.** `--no-ff`, only after the main branch is checked again to be
     an ancestor of the head, with the message `Merge <branch> (pr NNNNNN)`;
     the request directory is then moved and recorded in one step
