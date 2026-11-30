@@ -8,13 +8,13 @@ Usage:
 example 20261009T061500Z-7099ba2, writes run.md with the checkout's identity
 and its creator (`by:`, the holder bound to this session by `ptt`, beside
 this tool; `unknown` without one), and prints the directory path. Its
-`builds:` field accepts `[]` as empty, one relative path, or an indented
-block list of relative paths; `new` writes `builds: []`. The caller puts the
-command, logs, outputs, exit status and counts there; large outputs are
-recorded by SHA-256, size, and a compact numerical summary. A run directory
-is written by one run and never reused. The default root is test-runs/ in
-the workspace root (the parent of the records repository holding this tool's
-directory).
+`builds:` field accepts `[]` as empty, one path, or an indented block list
+of paths, each relative to the run directory; `new` writes `builds: []`. The
+caller puts the command, logs, outputs, exit status and counts there; large
+outputs are recorded by SHA-256, size, and a compact numerical summary. A
+run directory is written by one run and never reused. The default root is
+test-runs/ in the workspace root (the parent of the records repository
+holding this tool's directory).
 
 `gc` is read-only: it prints a table of the run records and the commands that
 would remove what may go, and removes nothing. A run's head is the request

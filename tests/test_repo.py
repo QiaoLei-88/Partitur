@@ -195,7 +195,12 @@ class Repo(unittest.TestCase):
         self.assertIn("Removing run records follows `ptt-disk`.", rules)
         self.assertIn("`test-run new` records the run's creator (`by:`)", disk)
         self.assertIn("a run nobody cites may go whole and a cited one keeps all but its declared and inferred build directories", disk)
-        self.assertIn("`builds:` accepts one path or a block list of paths relative to the run directory", rules)
+        # T0057 moved the `builds:` syntax from the rules block to the
+        # tool's help, which a project receives (flows/ is not installed).
+        self.assertNotIn("`builds:` accepts", rules)
+        for path in ("project/bin/lib/test-run.py", "flows/evidence.md"):
+            self.assertIn("relative to the run directory",
+                          " ".join((ROOT / path).read_text().split()), path)
         self.assertIn("as static removal commands run only on the user's AtE", disk)
         self.assertIn("a task's: `worktrees/<task slug>`", rules)
         self.assertIn("`by:`", evidence)
