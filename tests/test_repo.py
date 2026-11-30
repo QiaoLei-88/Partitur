@@ -338,6 +338,22 @@ class Repo(unittest.TestCase):
         self.assertIn("a reply does so for added or changed commits *(Proposed, E11)*",
                       text("flows", "requests.md"))
 
+    def test_review_checks_invariant_and_search(self):
+        """T0057: the reviewer's side of E11. The comment form stays as it
+        is (the user's decision); the review gains the check."""
+        def text(*parts):
+            return " ".join(ROOT.joinpath(*parts).read_text().split())
+        review = text("project", "skills", "ptt-pr-review", "SKILL.md.in")
+        self.assertIn(
+            "Check each invariant the request states (`## Invariants`): does it "
+            "hold for every case the change admits, and does the stated search "
+            "find every site of the pattern? Repeat or widen the search where in "
+            "doubt. A case or site it misses is a required comment; a site "
+            "outside the request goes to the designer in a note.", review)
+        self.assertIn("C1 (required): <comment> C2 (optional): <comment>", review)
+        self.assertIn("a site outside the request a note to the designer *(Proposed, E11)*",
+                      text("flows", "requests.md"))
+
     def test_rules_name_commands_in_the_sessions_tool(self):
         rules = " ".join((ROOT / "templates" / "rules.md").read_text().split())
         self.assertIn("Name a command for the user in your own tool's notation.", rules)

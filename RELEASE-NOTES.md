@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- A review checks each invariant a request states and its search for the
+  pattern; a missed case or site is a required comment.
+
 - A request states, per change, the invariant it relies on and where else
   the pattern occurs, with the search used; a reply does so for its commits.
 
