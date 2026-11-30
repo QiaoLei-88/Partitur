@@ -288,6 +288,19 @@ class Repo(unittest.TestCase):
         end = text.index("<!-- partitur rules end -->") + len("<!-- partitur rules end -->")
         self.assertLessEqual(len(text[begin:end].encode()), 16384)
 
+    def test_rewrite_report_is_in_the_reply_skill(self):
+        """T0057: the block keeps the recovery tag, which applies before
+        review too, and names the skill that says what a reply gives."""
+        rules = " ".join((ROOT / "templates" / "rules.md").read_text().split())
+        self.assertIn("first tag the old head `recovery/<reason>/<branch slug>`; "
+                      "under review, the reply shows the rewrite (`ptt-pr-reply`).", rules)
+        reply = " ".join((ROOT / "project/skills/ptt-pr-reply/SKILL.md.in").read_text().split())
+        self.assertIn("after a rewrite give the new `base` if it changed, the old-to-new "
+                      "SHA map, and a `git range-diff <base>..<old head> <base>..<new head>` "
+                      "summary", reply)
+        self.assertIn("include the recovery tag, old-to-new SHA map, and range-diff summary",
+                      reply)
+
     def test_rules_name_commands_in_the_sessions_tool(self):
         rules = " ".join((ROOT / "templates" / "rules.md").read_text().split())
         self.assertIn("Name a command for the user in your own tool's notation.", rules)
