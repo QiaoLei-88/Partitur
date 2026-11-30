@@ -301,6 +301,22 @@ class Repo(unittest.TestCase):
         self.assertIn("include the recovery tag, old-to-new SHA map, and range-diff summary",
                       reply)
 
+    def test_rules_ask_for_reasoning_that_holds_for_every_case(self):
+        """T0057: an observed effect is evidence and stays; it is not enough
+        by itself. The wording is the one the user approved."""
+        principle = ("A change or proposal is right only when its reasoning holds for "
+                     "every case it admits: name the invariant it relies on and check "
+                     "it wherever the same pattern occurs. The cases observed to work, "
+                     "a passing test included, are evidence, not proof.")
+        rules = " ".join((ROOT / "templates" / "rules.md").read_text().split())
+        self.assertIn("require exact equality only when the contract promises it. "
+                      + principle, rules)
+        evidence = " ".join((ROOT / "flows" / "evidence.md").read_text().split())
+        self.assertIn("are evidence, not proof *(Proposed, E11)*", evidence)
+        index = (ROOT / "rules.md").read_text()
+        self.assertRegex(index, r"\| E11 \| A change or proposal is right only when "
+                                r"[^|]* \| Proposed \|")
+
     def test_rules_name_commands_in_the_sessions_tool(self):
         rules = " ".join((ROOT / "templates" / "rules.md").read_text().split())
         self.assertIn("Name a command for the user in your own tool's notation.", rules)

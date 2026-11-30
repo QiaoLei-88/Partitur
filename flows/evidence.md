@@ -54,6 +54,12 @@ A claim without a label is a claim the reader cannot weigh.
   rechecked when it is questioned, and it will be questioned.
 - Skipped, unrun, or unfinished work is stated as such, never counted as a
   pass (E5).
+- A change or proposal is right only when its reasoning holds for every
+  case it admits: its author names the invariant it relies on and checks
+  it wherever the same pattern occurs. The cases observed to work, a
+  passing test included, are evidence, not proof *(Proposed, E11)*. Why: a
+  fix shaped to the one case that failed leaves every other site of the
+  same pattern as it was.
 - Unit tests live with the code and are permanent; fixed cases and expected
   results in their own repository; output becomes expected only by a
   deliberate commit (E3a, E3b).

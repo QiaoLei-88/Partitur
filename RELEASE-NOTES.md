@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- The rules block says when a change or proposal is right: its reasoning
+  holds for every case it admits; observed cases are evidence, not proof (E11).
+
 - Request and reply errors use the code repository's Git abbreviations
   for both the commit range and the listed commits. Unresolved SHAs print in full.
 
