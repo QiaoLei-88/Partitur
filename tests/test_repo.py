@@ -349,7 +349,10 @@ class Repo(unittest.TestCase):
             wording = text(*path)
             self.assertIn("waiting task", wording)
             self.assertIn("`depends:` gates taking", wording)
-        self.assertIn("`depends:` gates taking", text("templates", "rules.md"))
+        # T0057 removed the sentence from the rules block: the charter
+        # template and `ptt-mktask`, asserted above, state it where the
+        # holder and the designer read it.
+        self.assertNotIn("gates taking", text("templates", "rules.md"))
         for path in (("project", "skills", "ptt-pr-review", "SKILL.md.in"), ("flows", "requests.md")):
             self.assertIn("the finding in the review", text(*path))
         self.assertIn("merge order with reasons and clearing conditions",
