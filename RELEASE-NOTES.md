@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- A review checks each invariant a request states and its search for the
+  pattern; a missed case or site is a required comment.
+
+- A request states, per change, the invariant it relies on and where else
+  the pattern occurs, with the search used; a reply does so for its commits.
+
+- The rules block says when a change or proposal is right: its reasoning
+  holds for every case it admits; observed cases are evidence, not proof (E11).
+
 - Request and reply errors use the code repository's Git abbreviations
   for both the commit range and the listed commits. Unresolved SHAs print in full.
 

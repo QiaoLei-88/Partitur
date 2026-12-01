@@ -45,6 +45,10 @@ repository, and a table maps repositories to checkouts and main branches
    The integrator checks the task's merge order and amendments against
    request states, ancestry and file overlap, records the finding in the
    review, and sends order questions to the designer *(Proposed, C20)*.
+   It checks each invariant the request states against every case the
+   change admits, and the stated search against the sites of the pattern;
+   a case or site missed is a required comment, a site outside the
+   request a note to the designer *(Proposed, E11)*.
    `/ptt-pr-review all` groups requests waiting for review by repository
    and reviews only the first request per repository in merge order
    (lowest request number when no order is stated) *(Proposed, C21)*.
@@ -74,7 +78,10 @@ repository, and a table maps repositories to checkouts and main branches
    `range-diff` summary (C8). Why: a rewritten head is otherwise unreachable,
    and the review that read it can no longer be checked.
 9. **History quality.** Atomic commits are a review criterion; the aim is
-   one logical change per commit, not fewer commits (C9).
+   one logical change per commit, not fewer commits (C9). A request
+   states, per change, the invariant it relies on and where else the same
+   pattern occurs, with the search used; a reply does so for added or
+   changed commits *(Proposed, E11)*.
 10. **Merge.** `--no-ff`, only after the main branch is checked again to be
     an ancestor of the head, with the message `Merge <branch> (pr NNNNNN)`;
     the request directory is then moved and recorded in one step

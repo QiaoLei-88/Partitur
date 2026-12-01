@@ -104,7 +104,8 @@ Decision MMMM: <implemented as approved, or list departures by ID below>.
 ## Resulting commits
 `git log --oneline <base>..<head>`; identify folds, splits, and additions.
 For a rewrite, include the recovery tag, old-to-new SHA map, and range-diff
-summary from step 1.
+summary from step 1. For each added or changed commit, give its invariant
+and the search for the same pattern, as in the request (`ptt-pr-submit`).
 
 ## Verification
 Cite the earlier run and its tested commit. State the changes since then,

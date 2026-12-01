@@ -195,7 +195,12 @@ class Repo(unittest.TestCase):
         self.assertIn("Removing run records follows `ptt-disk`.", rules)
         self.assertIn("`test-run new` records the run's creator (`by:`)", disk)
         self.assertIn("a run nobody cites may go whole and a cited one keeps all but its declared and inferred build directories", disk)
-        self.assertIn("`builds:` accepts one path or a block list of paths relative to the run directory", rules)
+        # T0057 moved the `builds:` syntax from the rules block to the
+        # tool's help, which a project receives (flows/ is not installed).
+        self.assertNotIn("`builds:` accepts", rules)
+        for path in ("project/bin/lib/test-run.py", "flows/evidence.md"):
+            self.assertIn("relative to the run directory",
+                          " ".join((ROOT / path).read_text().split()), path)
         self.assertIn("as static removal commands run only on the user's AtE", disk)
         self.assertIn("a task's: `worktrees/<task slug>`", rules)
         self.assertIn("`by:`", evidence)
@@ -283,6 +288,72 @@ class Repo(unittest.TestCase):
         end = text.index("<!-- partitur rules end -->") + len("<!-- partitur rules end -->")
         self.assertLessEqual(len(text[begin:end].encode()), 16384)
 
+    def test_rewrite_report_is_in_the_reply_skill(self):
+        """T0057: the block keeps the recovery tag, which applies before
+        review too, and names the skill that says what a reply gives."""
+        rules = " ".join((ROOT / "templates" / "rules.md").read_text().split())
+        self.assertIn("first tag the old head `recovery/<reason>/<branch slug>`; "
+                      "under review, the reply shows the rewrite (`ptt-pr-reply`).", rules)
+        reply = " ".join((ROOT / "project/skills/ptt-pr-reply/SKILL.md.in").read_text().split())
+        self.assertIn("after a rewrite give the new `base` if it changed, the old-to-new "
+                      "SHA map, and a `git range-diff <base>..<old head> <base>..<new head>` "
+                      "summary", reply)
+        self.assertIn("include the recovery tag, old-to-new SHA map, and range-diff summary",
+                      reply)
+
+    def test_rules_ask_for_reasoning_that_holds_for_every_case(self):
+        """T0057: an observed effect is evidence and stays; it is not enough
+        by itself. The wording is the one the user approved."""
+        principle = ("A change or proposal is right only when its reasoning holds for "
+                     "every case it admits: name the invariant it relies on and check "
+                     "it wherever the same pattern occurs. The cases observed to work, "
+                     "a passing test included, are evidence, not proof.")
+        rules = " ".join((ROOT / "templates" / "rules.md").read_text().split())
+        self.assertIn("require exact equality only when the contract promises it. "
+                      + principle, rules)
+        evidence = " ".join((ROOT / "flows" / "evidence.md").read_text().split())
+        self.assertIn("are evidence, not proof *(Proposed, E11)*", evidence)
+        index = (ROOT / "rules.md").read_text()
+        self.assertRegex(index, r"\| E11 \| A change or proposal is right only when "
+                                r"[^|]* \| Proposed \|")
+
+    def test_request_and_reply_state_invariant_and_search(self):
+        """T0057: the author's side of E11, where a reviewer can check it."""
+        def text(*parts):
+            return " ".join(ROOT.joinpath(*parts).read_text().split())
+        submit = text("project", "skills", "ptt-pr-submit", "SKILL.md.in")
+        for phrase in ("For each change, name the invariant it relies on",
+                       "not only the case you tried",
+                       "search for the same pattern elsewhere",
+                       "the others are listed in the request, unchanged",
+                       "## Invariants Per change: the invariant it relies on",
+                       "with the search used (command and result)",
+                       "go under Open items, unchanged"):
+            self.assertIn(phrase, submit)
+        self.assertLess(submit.index("## Commits"), submit.index("## Invariants"))
+        self.assertLess(submit.index("## Invariants"), submit.index("## Verification"))
+        self.assertIn("For each added or changed commit, give its invariant and the "
+                      "search for the same pattern, as in the request (`ptt-pr-submit`).",
+                      text("project", "skills", "ptt-pr-reply", "SKILL.md.in"))
+        self.assertIn("a reply does so for added or changed commits *(Proposed, E11)*",
+                      text("flows", "requests.md"))
+
+    def test_review_checks_invariant_and_search(self):
+        """T0057: the reviewer's side of E11. The comment form stays as it
+        is (the user's decision); the review gains the check."""
+        def text(*parts):
+            return " ".join(ROOT.joinpath(*parts).read_text().split())
+        review = text("project", "skills", "ptt-pr-review", "SKILL.md.in")
+        self.assertIn(
+            "Check each invariant the request states (`## Invariants`): does it "
+            "hold for every case the change admits, and does the stated search "
+            "find every site of the pattern? Repeat or widen the search where in "
+            "doubt. A case or site it misses is a required comment; a site "
+            "outside the request goes to the designer in a note.", review)
+        self.assertIn("C1 (required): <comment> C2 (optional): <comment>", review)
+        self.assertIn("a site outside the request a note to the designer *(Proposed, E11)*",
+                      text("flows", "requests.md"))
+
     def test_rules_name_commands_in_the_sessions_tool(self):
         rules = " ".join((ROOT / "templates" / "rules.md").read_text().split())
         self.assertIn("Name a command for the user in your own tool's notation.", rules)
@@ -331,7 +402,10 @@ class Repo(unittest.TestCase):
             wording = text(*path)
             self.assertIn("waiting task", wording)
             self.assertIn("`depends:` gates taking", wording)
-        self.assertIn("`depends:` gates taking", text("templates", "rules.md"))
+        # T0057 removed the sentence from the rules block: the charter
+        # template and `ptt-mktask`, asserted above, state it where the
+        # holder and the designer read it.
+        self.assertNotIn("gates taking", text("templates", "rules.md"))
         for path in (("project", "skills", "ptt-pr-review", "SKILL.md.in"), ("flows", "requests.md")):
             self.assertIn("the finding in the review", text(*path))
         self.assertIn("merge order with reasons and clearing conditions",

@@ -102,6 +102,11 @@ At the start of an integration session, read `<records>/handoff/integrator.md`.
    means recommending changes. Commits the review finds no reason to fold
    stay separate. A claim that each commit builds and passes on its own
    needs a run of each commit.
+   Check each invariant the request states (`## Invariants`): does it
+   hold for every case the change admits, and does the stated search find
+   every site of the pattern? Repeat or widen the search where in doubt.
+   A case or site it misses is a required comment; a site outside the
+   request goes to the designer in a note.
 5. Rerun verification only for a stated reason. Identify it before the run
    and record it in the review. The merge tree may differ from the tested
    tree, a cited run may be missing, or a specific doubt may remain.

@@ -16,7 +16,8 @@ Reviews requests and carries out the user's decisions, for every scope
 - Learns of new requests and replies through `/ptt-inbox` (G17).
 - Reviews a pinned head: checks the branch still points there, the base is
   an ancestor, the history is atomic, and the claims carry evidence (C4,
-  C9).
+  C9); checks each invariant the request states and its search for the
+  pattern *(Proposed, E11)*.
 - Writes comments with IDs, marked required or optional, and ends with a
   recommendation (C6).
 - Records the user's decision verbatim before acting on it (C16).

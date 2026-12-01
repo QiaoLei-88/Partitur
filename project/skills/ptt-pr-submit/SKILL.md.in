@@ -41,6 +41,10 @@ changes. If submitting needs more than the draft, stop and ask.
    atomic (rules file; `git log -p <main>..HEAD`).
    Give each non-merge commit a body explaining the change's intent and
    effect. Recording the request lists and refuses commits missing a body.
+   For each change, name the invariant it relies on (what must hold for
+   every case the change admits, not only the case you tried) and search
+   for the same pattern elsewhere. Sites within the task's scope change
+   with it; the others are listed in the request, unchanged.
    Before submitting, observe each acceptance criterion the request
    claims as its outcome (what the user does and what then happens), in a
    run record that states per item what was observed and how. A machine
@@ -101,6 +105,11 @@ assumptions.
 
 ## Commits
 List the subjects and bodies from `git log --format='%h %B' <base>..<head>`.
+
+## Invariants
+Per change: the invariant it relies on, and where else the same pattern
+occurs, with the search used (command and result). Sites outside this
+request's scope go under Open items, unchanged.
 
 ## Verification
 Commands, environment, inputs, exit status, passed/failed/skipped counts;
