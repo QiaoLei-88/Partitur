@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.2 (2026-12-01)
+
 - A review checks each invariant a request states and its search for the
   pattern; a missed case or site is a required comment.
 
